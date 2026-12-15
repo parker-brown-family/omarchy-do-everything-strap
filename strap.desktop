@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Do Everything Strap
+GenericName=Todo strap
+Comment=What your agents have put on your strap
+Exec=omarchy-shell strap show
+TryExec=omarchy-shell
+Icon=@ICON@
+Terminal=false
+StartupNotify=false
+Categories=Utility;
+Keywords=strap;todo;tasks;checklist;do everything;
+X-Strap-Plugin-Managed=true

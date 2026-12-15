@@ -1,0 +1,708 @@
+#!/usr/bin/env -S python3 -I
+"""strap: the only way anything gets onto the Do Everything Strap.
+
+Agents write; the person never types an item. Every write goes through this
+command under a file lock and lands by an atomic rename, so the plugin, which
+only watches the file, never reads half a write.
+
+  strap add TITLE --by NAME --why TEXT --done-when TEXT
+            --asked "THEIR WORDS" | --needs-them "WHY NO AGENT CAN DO IT"
+            [--from YYYY-MM-DD] [--separate] [--parent ID] [--project DIR] [--pane TEXT] [--artifact LABEL=PATH_OR_URL]...
+            [--initiative NAME] [--due YYYY-MM-DD[THH:MM]] [--expects WHO] [--priority 1-3] [--difficulty 1-3]
+            A card needs one of --asked and --needs-them; a step does not. --from keeps
+            a card out of the way until that day. --separate says a card with nearly
+            the same title really is another one.
+  strap edit ID [--title T] [--why T] [--done-when T] [--project DIR] and any option of add
+  strap artifact ID LABEL PATH_OR_URL [--primary]
+  strap status ID open|doing|waiting|done [--by NAME]
+  strap done ID [--by NAME] [--with-steps]   shorthand for status ID done; an item
+                                     with open steps is refused unless --with-steps
+  strap news [--project DIR] [--all]  what the person ticked or turned down that no
+                                     agent has picked up yet; silent when there is none
+  strap take ID --by NAME            pick one up before acting on it; refused when
+                                     another agent already has
+  strap move ID PLACE                put a card at that place (1 is first) and keep it
+                                     there; a step moves within its card
+  strap unpin ID                     let a moved card sort itself again
+  strap arrange                      sort the cards again as due dates come near
+  strap initiative NAME [--about TEXT] [--rename NEW] [--place N] [--rm]
+                                     add one of the things the person is about (Day job,
+                                     Garden), or change it; a project is a folder,
+                                     an initiative is why the folder exists
+  strap initiatives                  list them, with how many cards each has open
+  strap rm ID                         removes the item and its sub-belt
+  strap ls [--json] [--all]           open items (--all includes done)
+  strap show ID [--json]
+  strap lint                          what an agent should fix: dead artifact paths, gaps
+  strap path                          print the store file
+
+Items are numbered s1, s2 ...; an item's sub-belt is s4.1, s4.2 ... Numbers are
+never reused, so an agent holding an old id cannot touch a different item.
+
+The store is $STRAP_FILE, else $XDG_STATE_HOME/strap/strap.json.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as _dt
+import difflib
+import fcntl
+import json
+import os
+import re
+import sys
+import tempfile
+import urllib.parse
+from pathlib import Path
+
+# The person whose strap it is. The window acts as them; an agent never does.
+PERSON = "person"
+# "dropped" is them saying "not doing this"; only they can.
+STATUSES = ("open", "doing", "waiting", "done", "dropped")
+CLOSED = ("done", "dropped")
+URL = re.compile(r"^(https?|file)://", re.I)
+KINDS = {
+    ".pdf": "pdf", ".html": "html", ".htm": "html", ".md": "markdown",
+    ".png": "image", ".jpg": "image", ".jpeg": "image", ".webp": "image", ".gif": "image", ".svg": "image",
+    ".mp4": "video", ".webm": "video", ".mov": "video", ".mp3": "audio", ".wav": "audio",
+    ".txt": "text", ".json": "text", ".csv": "text",
+}
+
+
+class StrapError(Exception):
+    pass
+
+
+def store_path() -> Path:
+    if os.environ.get("STRAP_FILE"):
+        return Path(os.environ["STRAP_FILE"])
+    base = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local/state")
+    return Path(base) / "strap" / "strap.json"
+
+
+def now() -> str:
+    return _dt.datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+class Store:
+    """The store, held under an exclusive lock for the life of the `with`."""
+
+    def __init__(self, path: Path, write: bool):
+        self.path, self.write = path, write
+
+    def __enter__(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.lockf = open(self.path.with_suffix(".lock"), "a")
+        fcntl.flock(self.lockf, fcntl.LOCK_EX if self.write else fcntl.LOCK_SH)
+        try:
+            self.data = json.loads(self.path.read_text())
+        except FileNotFoundError:
+            self.data = {"version": 1, "next": 1, "items": []}
+        except json.JSONDecodeError as e:
+            raise StrapError(f"{self.path} is not valid JSON ({e}); fix or move it, nothing was written")
+        return self
+
+    def save(self):
+        arrange(self.data["items"])
+        fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=".strap.", suffix=".json")
+        with os.fdopen(fd, "w") as f:
+            json.dump(self.data, f, indent=1, ensure_ascii=False)
+            f.write("\n")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, self.path)
+
+    def __exit__(self, *exc):
+        fcntl.flock(self.lockf, fcntl.LOCK_UN)
+        self.lockf.close()
+
+    # -- items -------------------------------------------------------------
+    def find(self, item_id: str) -> dict:
+        def walk(items):
+            for it in items:
+                if it["id"] == item_id:
+                    return it
+                hit = walk(it.get("steps", []))
+                if hit:
+                    return hit
+            return None
+        hit = walk(self.data["items"])
+        if not hit:
+            raise StrapError(f"no item {item_id}")
+        return hit
+
+    def remove(self, item_id: str):
+        def walk(items):
+            for i, it in enumerate(items):
+                if it["id"] == item_id:
+                    del items[i]
+                    return True
+                if walk(it.get("steps", [])):
+                    return True
+            return False
+        if not walk(self.data["items"]):
+            raise StrapError(f"no item {item_id}")
+
+
+def due_day(it: dict) -> _dt.date | None:
+    try:
+        return _dt.date.fromisoformat(str(it.get("due", ""))[:10])
+    except ValueError:
+        return None
+
+
+def from_day(it: dict) -> _dt.date | None:
+    try:
+        return _dt.date.fromisoformat(str(it.get("from", "")))
+    except ValueError:
+        return None
+
+
+def arrange(items: list[dict]) -> bool:
+    """Put the list in the order the strap shows it; True when that changed it.
+
+    Cards due by tomorrow come first, soonest first, then those whose --from day
+    has come, then P1 to P3, then cards nobody rated, then those not started yet. A card moved by hand ("place") keeps the place it was given
+    it, whatever the others do. Closed cards go last."""
+    today = _dt.date.today()
+
+    def key(it):
+        due = due_day(it)
+        soon = due is not None and (due - today).days <= 1
+        start = from_day(it)
+        group = 0 if soon else 2 if start is None else 1 if start <= today else 3
+        return (group, str(it["due"]) if soon else it["from"] if start else "", it.get("priority") or 4, str(it.get("due") or "~"), int(it["id"][1:]))
+    was = [it["id"] for it in items]
+    live = [it for it in items if it["status"] not in CLOSED]
+    closed = [it for it in items if it["status"] in CLOSED]
+    row = sorted((it for it in live if "place" not in it), key=key)
+    for it in sorted((it for it in live if "place" in it), key=lambda it: it["place"]):
+        row.insert(it["place"], it)
+    items[:] = row + closed
+    return was != [it["id"] for it in items]
+
+
+def cmd_move(a, st: Store):
+    """Place 1 is first. Cards placed earlier keep the places this leaves them in."""
+    it, to = st.find(a.id), a.place - 1
+    if "." in a.id:
+        row = st.find(a.id.split(".")[0])["steps"]
+    else:
+        if it["status"] in CLOSED:
+            raise StrapError(f"{a.id} is closed; closed cards stay at the end")
+        arrange(st.data["items"])
+        row = [x for x in st.data["items"] if x["status"] not in CLOSED]
+    if not 0 <= to < len(row):
+        raise StrapError(f"{a.place}: there are {len(row)} places")
+    row.remove(it)
+    row.insert(to, it)
+    if "." not in a.id:
+        it["place"] = to
+        for i, x in enumerate(row):
+            if "place" in x:
+                x["place"] = i
+    st.save()
+    print(f"{a.id}: place {a.place}")
+
+
+def find_initiative(st: Store, name: str) -> dict:
+    """By name, in any case, or by its i-number."""
+    known = st.data.get("initiatives", [])
+    for x in known:
+        if name.strip().lower() in (x["name"].lower(), x["id"]):
+            return x
+    raise StrapError(f"no initiative {name!r}; there is " + (", ".join(x["name"] for x in known) or "none yet")
+                     + ". Use the closest one; only the person names a new one")
+
+
+def set_initiative(it: dict, a, st: Store) -> list[str]:
+    if a.initiative is None:
+        return []
+    if "." in it["id"] or getattr(a, "parent", None):
+        raise StrapError("a step belongs to its card's initiative; set it on the card")
+    if a.initiative.strip().lower() in UNRATE:
+        it.pop("initiative", None)
+    else:
+        it["initiative"] = find_initiative(st, a.initiative)["id"]
+    return ["initiative"]
+
+
+def cmd_initiative(a, st: Store):
+    known = st.data.setdefault("initiatives", [])
+    name = need(a.name, "the name", "Say it as they do, e.g. 'Garden'.")
+    try:
+        x = find_initiative(st, name)
+    except StrapError:
+        if a.rm or a.rename:
+            raise
+        n = st.data.get("next_initiative", 1)
+        st.data["next_initiative"] = n + 1
+        x = {"id": f"i{n}", "name": name, "created": now()}
+        known.append(x)
+    if a.rm:
+        used = [it["id"] for it in st.data["items"] if it.get("initiative") == x["id"]]
+        if used:
+            raise StrapError(f"{x['name']} still has cards ({', '.join(used)}); move them to another initiative first")
+        known.remove(x)
+    if a.rename:
+        x["name"] = need(a.rename, "--rename", "Give the new name.")
+    if a.about is not None:
+        x["about"] = a.about.strip()
+    if a.place is not None and not a.rm:
+        if not 1 <= a.place <= len(known):
+            raise StrapError(f"{a.place}: there are {len(known)} places")
+        known.remove(x)
+        known.insert(a.place - 1, x)
+    st.save()
+    print(f"{x['id']}  {x['name']}" + (" removed" if a.rm else ""))
+
+
+def cmd_initiatives(a, st: Store):
+    live = [it for it in st.data["items"] if it["status"] not in CLOSED]
+    for x in st.data.get("initiatives", []):
+        print(f"{x['id']:>4}  {sum(it.get('initiative') == x['id'] for it in live):>2} open  {x['name']}" + (f" · {x['about']}" if x.get("about") else ""))
+    loose = [it["id"] for it in live if not it.get("initiative")]
+    if loose:
+        print(f"      {len(loose)} with no initiative: {', '.join(loose)}")
+
+
+def set_when_and_who(it: dict, a) -> list[str]:
+    """--from, --due and --expects; 'none' takes any of them off again."""
+    changed = []
+    for key, val in (("from", a.from_), ("due", a.due), ("expects", a.expects)):
+        if val is None:
+            continue
+        val = val.strip()
+        if val.lower() in UNRATE:
+            it.pop(key, None)
+        elif key in ("from", "due"):
+            if not re.fullmatch(r"\d{4}-\d\d-\d\d" + (r"(T\d\d:\d\d)?" if key == "due" else ""), val):
+                raise StrapError(f"--{key} {val!r}: write it as 2026-12-15" + (", or 2026-12-15T09:00 when the hour matters" if key == "due" else ""))
+            try:
+                when = _dt.datetime.fromisoformat(val)
+            except ValueError:
+                raise StrapError(f"--{key} {val}: there is no such day or time") from None
+            it[key] = val
+            # Read back with its weekday, so a wrong day is seen while writing it.
+            print(f"{key} {when:%A, %B} {when.day}, {when.year}", file=sys.stderr)
+        else:
+            it[key] = val
+        changed.append(key)
+    if it.get("from") and it.get("due") and it["from"] > it["due"][:10]:
+        raise StrapError(f"it would start {it['from']}, after it is due ({it['due']})")
+    return changed
+
+
+# How many cards they never asked for may wait on them from one folder at a time.
+UNASKED = 3
+
+
+def set_reason(it: dict, a) -> list[str]:
+    """Why it is on their list at all: their own words, or why no agent can do it."""
+    changed = []
+    for key, val, example in (("asked", a.asked, "Quote what they said."), ("needs_them", a.needs_them, "Say what only they can do: sign in, decide, be there.")):
+        if val is not None:
+            it[key] = need(val, "--" + key.replace("_", "-"), example)
+            changed.append(key)
+    return changed
+
+
+def belongs(item: dict, a, st: Store):
+    """The gate every new card passes, so the strap stays what the person needs to see."""
+    live = [x for x in st.data["items"] if x["status"] not in CLOSED]
+    if not (item.get("asked") or item.get("needs_them")):
+        raise StrapError("say why this is on their list: --asked \"their own words\" when they asked for it, or --needs-them \"why no agent can do it\". "
+                         "Work an agent can do is not a card: do it, or file an issue")
+    title = item["title"].lower()
+    for x in live:
+        there = x["title"].lower()
+        # "Week 1" and "Week 11" are nearly the same letters and not the same task.
+        if not a.separate and re.findall(r"\d+", there) == re.findall(r"\d+", title) and difflib.SequenceMatcher(None, there, title).ratio() >= 0.8:
+            raise StrapError(f"{x['id']} {x['title']!r} is already there; edit it or add a step to it, or pass --separate if this really is another")
+    if not item.get("asked"):
+        mine = [x["id"] for x in live if x.get("needs_them") and not x.get("asked") and x.get("project") == item.get("project")]
+        if len(mine) >= UNASKED:
+            raise StrapError(f"{', '.join(mine)} from this folder already wait on the person, who asked for none of them; finish or merge one first")
+
+
+def make_artifact(label: str, target: str, primary: bool = False) -> dict:
+    label = label.strip()
+    if not label:
+        raise StrapError("an artifact needs a label a person can read, such as 'Combined PDF'")
+    if target.lower().startswith("file://"):
+        # A local file named as a URL is still a local file: same checks, same shape.
+        parsed = urllib.parse.urlparse(target)
+        if parsed.netloc not in ("", "localhost"):
+            raise StrapError(f"artifact {label!r}: {target} names another host; attach a local path")
+        target = urllib.parse.unquote(parsed.path)
+    if URL.match(target):
+        art = {"label": label, "url": target, "kind": "url"}
+    else:
+        p = Path(target).expanduser()
+        if not p.is_absolute():
+            p = Path.cwd() / p
+        p = p.resolve()
+        if not p.exists():
+            raise StrapError(f"artifact {label!r}: {p} does not exist; write the file first, then attach it")
+        kind = "folder" if p.is_dir() else KINDS.get(p.suffix.lower(), "file")
+        art = {"label": label, "path": str(p), "kind": kind}
+    if primary:
+        art["primary"] = True
+    return art
+
+
+def need(text: str | None, what: str, example: str) -> str:
+    if not text or not text.strip():
+        raise StrapError(f"missing {what}. {example}")
+    return text.strip()
+
+
+# Priority and difficulty: 1 to 3 each, or absent. Absent means nobody rated
+# it, and the strap says "not rated"; it is never read as a middling score.
+PRIORITY = {"1": 1, "2": 2, "3": 3, "p1": 1, "p2": 2, "p3": 3, "high": 1, "medium": 2, "low": 3}
+DIFFICULTY = {"1": 1, "2": 2, "3": 3, "easy": 1, "medium": 2, "hard": 3}
+UNRATE = ("none", "unrated", "")
+
+
+def rating(val, table, flag, words):
+    """A rating from the command line: a number, a word, or 'none' to clear it (None)."""
+    key = val.strip().lower()
+    if key in UNRATE:
+        return None
+    if key not in table:
+        raise StrapError(f"{flag} {val!r}: say {words}, or none to clear it")
+    return table[key]
+
+
+def set_ratings(it: dict, a) -> list[str]:
+    changed = []
+    for key, val, table, words in (("priority", a.priority, PRIORITY, "1 (now), 2 (soon) or 3 (later)"),
+                                   ("difficulty", a.difficulty, DIFFICULTY, "easy, medium or hard (1 to 3)")):
+        if val is None:
+            continue
+        r = rating(val, table, f"--{key}", words)
+        if r is None:
+            it.pop(key, None)
+        else:
+            it[key] = r
+        changed.append(key)
+    return changed
+
+
+def rating_words(it: dict) -> str:
+    p, d = it.get("priority"), it.get("difficulty")
+    return (f"P{p}" if p else "priority not rated") + " · " + (["easy", "medium", "hard"][d - 1] if d else "difficulty not rated")
+
+
+def cmd_add(a, st: Store):
+    title = need(a.title, "the title", "Say the task as they would, e.g. 'Apply to 10 jobs'.")
+    by = need(a.by or os.environ.get("STRAP_BY"), "--by", "Name the agent adding it, e.g. --by claude.")
+    why = need(a.why, "--why", "One line on why it matters now, in plain words.")
+    done_when = need(a.done_when, "--done-when", "One line a person could check, e.g. 'ten applications show as sent'.")
+    arts = []
+    for spec in a.artifact or []:
+        if "=" not in spec:
+            raise StrapError(f"--artifact {spec!r}: write it as LABEL=PATH_OR_URL")
+        label, target = spec.split("=", 1)
+        arts.append(make_artifact(label, target, primary=not arts))
+    item = {
+        "id": "", "title": title, "why": why, "done_when": done_when, "status": "open",
+        "by": by, "created": now(), "updated": now(), "artifacts": arts, "steps": [], "next": 1,
+    }
+    # Where the answer is read: an agent starting in this folder hears about it.
+    here = Path(a.project).expanduser().resolve() if a.project else Path.cwd()
+    if a.project or (not a.parent and here != Path.home()):
+        item["project"] = str(here)
+    if a.pane:
+        item["pane"] = a.pane
+    set_ratings(item, a)
+    set_when_and_who(item, a)
+    set_initiative(item, a, st)
+    set_reason(item, a)
+    if a.parent:
+        parent = st.find(a.parent)
+        if "." in parent["id"]:
+            raise StrapError(f"{a.parent} is already a step; the strap holds one level of steps, so add this under {parent['id'].split('.')[0]}")
+        item["id"] = f"{parent['id']}.{parent.get('next', 1)}"
+        parent["next"] = parent.get("next", 1) + 1
+        parent["updated"] = now()
+        parent.setdefault("steps", []).append(item)
+    else:
+        belongs(item, a, st)
+        item["id"] = f"s{st.data['next']}"
+        st.data["next"] += 1
+        st.data["items"].append(item)
+    st.save()
+    print(item["id"])
+
+
+def cmd_edit(a, st: Store):
+    it = st.find(a.id)
+    changed = []
+    for key, val, example in (("title", a.title, "a title"), ("why", a.why, "a why"), ("done_when", a.done_when, "a done-when line")):
+        if val is not None:
+            it[key] = need(val, f"--{key.replace('_', '-')}", f"An item needs {example}; it cannot be blanked.")
+            changed.append(key)
+    if a.project is not None:
+        it["project"] = str(Path(a.project).expanduser().resolve())
+        changed.append("project")
+    changed += set_ratings(it, a) + set_when_and_who(it, a) + set_initiative(it, a, st) + set_reason(it, a)
+    if not changed:
+        raise StrapError("nothing to change; pass --title, --why, --done-when, --project, --initiative, --from, --due, --expects, --asked, --needs-them, --priority or --difficulty")
+    it["updated"] = now()
+    st.save()
+    print(f"{a.id}: {', '.join(changed)}")
+
+
+def cmd_artifact(a, st: Store):
+    it = st.find(a.id)
+    art = make_artifact(a.label, a.target, a.primary)
+    if a.primary:
+        for x in it["artifacts"]:
+            x.pop("primary", None)
+    it["artifacts"] = [x for x in it["artifacts"] if x["label"] != art["label"]] + [art]
+    it["updated"] = now()
+    st.save()
+    print(f"{a.id}: {art['label']} ({art['kind']})")
+
+
+def answered(it: dict, status: str, by: str | None):
+    """The one place a status changes. The person's tick, "not doing this" or reopening
+    is news until an agent takes it; an agent's own change never is."""
+    heard = it.get("taken")
+    it.pop("taken", None)
+    it.pop("news", None)
+    if by == PERSON and (status in CLOSED or heard):
+        it["news"] = now()
+    it["status"], it["updated"] = status, now()
+    if status in CLOSED:
+        it.pop("place", None)
+    if by:
+        it["status_by"] = by
+    else:
+        it.pop("status_by", None)
+
+
+def news(st: Store, project: str | None) -> list[tuple[dict, dict]]:
+    """(card, answered thing) pairs, oldest first. With a project, cards from
+    that folder, one above it or one below it; a card with none belongs to home."""
+    def mine(card):
+        if project is None:
+            return True
+        here, home = Path(project).expanduser().resolve(), Path.home()
+        there = Path(card.get("project") or home)
+        if home in (here, there):
+            return here == there
+        return here == there or here in there.parents or there in here.parents
+    found = [(c, x) for c in st.data["items"] if mine(c) for x in [c, *c.get("steps", [])] if x.get("news")]
+    return sorted(found, key=lambda p: p[1]["news"])
+
+
+def cmd_news(a, st: Store):
+    found = news(st, None if a.all else a.project or os.getcwd())
+    if not found:
+        return
+    words = {"done": "ticked done", "dropped": "turned down, not doing this"}
+    print("Answered on the Do Everything Strap:")
+    for card, x in found:
+        print(f"- {x['id']} {x['title']}: {words.get(x['status'], 'reopened')} ({x['news'][:16].replace('T', ' ')})")
+        if x is not card:
+            print(f"  a step of {card['id']} {card['title']}")
+        print(f"  done when: {x['done_when']}")
+    print("If one of these is yours to carry on from, run `strap take ID --by NAME` first; it is refused when another agent has it. Leave the rest.")
+
+
+def cmd_take(a, st: Store):
+    it = st.find(a.id)
+    by = need(a.by or os.environ.get("STRAP_BY"), "--by", "Name the agent taking it, e.g. --by claude.")
+    if not it.get("news"):
+        raise StrapError(f"{a.id} has no new answer" + (f"; {it['taken']} already took it" if it.get("taken") else ""))
+    it.pop("news")
+    it["taken"] = by
+    st.save()
+    print(f"{a.id}: yours. The answer: {it['status']}")
+
+
+def set_status(st: Store, item_id: str, status: str, by: str | None, with_steps: bool = False):
+    if status not in STATUSES:
+        raise StrapError(f"status must be one of {', '.join(STATUSES)}")
+    if status == "dropped" and by != PERSON:
+        raise StrapError("only the person says no to an item; use `strap rm` for one that should not be here")
+    it = st.find(item_id)
+    open_steps = [s["id"] for s in it.get("steps", []) if s["status"] not in CLOSED]
+    if status == "done" and open_steps:
+        if not with_steps:
+            raise StrapError(f"{item_id} still has open steps ({', '.join(open_steps)}); finish them, or pass --with-steps to close them too")
+        for s in it["steps"]:
+            if s["status"] not in CLOSED:
+                answered(s, "done", by)
+    answered(it, status, by)
+    st.save()
+    print(f"{item_id}: {status}")
+
+
+def progress(it: dict) -> str:
+    steps = [s for s in it.get("steps", []) if s["status"] != "dropped"]
+    if not steps:
+        return ""
+    return f" [{sum(s['status'] == 'done' for s in steps)}/{len(steps)}]"
+
+
+def cmd_ls(a, st: Store):
+    items = [i for i in st.data["items"] if a.all or i["status"] not in CLOSED]
+    if a.json:
+        json.dump(items, sys.stdout, indent=1, ensure_ascii=False)
+        print()
+        return
+    for it in items:
+        print(f"{it['id']:>5}  {it['status']:<7} {it['title']}{progress(it)}{'  · from ' + it['from'] if it.get('from') else ''}{'  · due ' + it['due'] if it.get('due') else ''}  · {it['by']}")
+        for s in it.get("steps", []):
+            if a.all or s["status"] not in CLOSED:
+                print(f"{s['id']:>9}  {s['status']:<7} {s['title']}")
+
+
+def cmd_show(a, st: Store):
+    it = st.find(a.id)
+    if a.json:
+        json.dump(it, sys.stdout, indent=1, ensure_ascii=False)
+        print()
+        return
+    print(f"{it['id']}  {it['title']}  ({it['status']}, by {it['by']})")
+    ini = next((x["name"] for x in st.data.get("initiatives", []) if x["id"] == it.get("initiative")), None)
+    print(f"  for:       {ini or 'no initiative given'}")
+    print(f"  rated:     {rating_words(it)}")
+    if it.get("asked"):
+        print(f"  they said: {it['asked']}")
+    if it.get("needs_them"):
+        print(f"  only them: {it['needs_them']}")
+    if it.get("from"):
+        print(f"  from:      {it['from']}")
+    print(f"  due:       {it.get('due') or 'not given'}\n  expects:   {it.get('expects') or 'not given'}\n  added:     {it['created'][:10]}")
+    print(f"  why:       {it['why']}\n  done when: {it['done_when']}")
+    for x in it["artifacts"]:
+        print(f"  file:      {x['label']} -> {x.get('path') or x.get('url')}")
+    for s in it.get("steps", []):
+        print(f"  step {s['id']}: {s['title']} ({s['status']})")
+
+
+MONTHS = "Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?"
+DATE_WORDS = re.compile(rf"\b(?:(?:due|by|before|until) (?:about )?(?:(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day,? ?)?(?:{MONTHS}) \d{{1,2}}|(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day)\b", re.I)
+
+
+LATER_WORDS = re.compile(r"\b(?:next (?:week|month|year|spring|summer|fall|autumn|winter)|after (?:easter|pascha|christmas|new year'?s?|the holidays))\b", re.I)
+
+
+def cmd_lint(a, st: Store):
+    problems = []
+
+    def walk(items):
+        for it in items:
+            for x in it["artifacts"]:
+                if "path" in x and not Path(x["path"]).exists():
+                    problems.append(f"{it['id']}: artifact {x['label']!r} points at {x['path']}, which is gone")
+            if it["status"] == "done" and any(s["status"] not in CLOSED for s in it.get("steps", [])):
+                problems.append(f"{it['id']}: done, but some of its steps are still open")
+            if it["status"] == "waiting" and not it["artifacts"] and not it.get("steps"):
+                problems.append(f"{it['id']}: waiting on the person with nothing attached to act on")
+            open_steps = [s for s in it.get("steps", []) if s["status"] not in CLOSED]
+            if it.get("steps") and not open_steps and it["status"] not in CLOSED:
+                problems.append(f"{it['id']}: every step is done but the item is still {it['status']}")
+            if "." not in it["id"] and st.data.get("initiatives") and not it.get("initiative") and it["status"] not in CLOSED:
+                problems.append(f"{it['id']}: belongs to no initiative; pick one from `strap initiatives`")
+            said = DATE_WORDS.search(f"{it['title']} {it['why']} {it['done_when']}")
+            if said and not it.get("due") and it["status"] not in CLOSED:
+                problems.append(f"{it['id']}: says {said.group(0)!r} but has no --due, so the strap cannot warn them")
+            later = LATER_WORDS.search(f"{it['title']} {it['why']} {it.get('asked', '')}")
+            if later and not it.get("from") and not it.get("due") and it["status"] not in CLOSED:
+                problems.append(f"{it['id']}: says {later.group(0)!r} but has no --from, so it is in their way already")
+            walk(it.get("steps", []))
+    walk(st.data["items"])
+    for p in problems:
+        print(p)
+    return 1 if problems else 0
+
+
+def parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="strap", description=__doc__.split("\n")[0])
+    sub = p.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("add"); s.add_argument("title"); s.add_argument("--by"); s.add_argument("--why")
+    s.add_argument("--done-when", dest="done_when"); s.add_argument("--parent"); s.add_argument("--project")
+    s.add_argument("--pane"); s.add_argument("--artifact", action="append"); s.add_argument("--separate", action="store_true")
+    s.add_argument("--asked"); s.add_argument("--needs-them", dest="needs_them"); s.add_argument("--from", dest="from_")
+    s.add_argument("--priority"); s.add_argument("--difficulty"); s.add_argument("--due"); s.add_argument("--expects"); s.add_argument("--initiative")
+    s = sub.add_parser("edit"); s.add_argument("id"); s.add_argument("--title"); s.add_argument("--why")
+    s.add_argument("--done-when", dest="done_when"); s.add_argument("--project")
+    s.add_argument("--asked"); s.add_argument("--needs-them", dest="needs_them"); s.add_argument("--from", dest="from_")
+    s.add_argument("--priority"); s.add_argument("--difficulty"); s.add_argument("--due"); s.add_argument("--expects"); s.add_argument("--initiative")
+    s = sub.add_parser("artifact"); s.add_argument("id"); s.add_argument("label"); s.add_argument("target")
+    s.add_argument("--primary", action="store_true")
+    s = sub.add_parser("status"); s.add_argument("id"); s.add_argument("status"); s.add_argument("--by")
+    s.add_argument("--with-steps", action="store_true")
+    s = sub.add_parser("done"); s.add_argument("id"); s.add_argument("--by"); s.add_argument("--with-steps", action="store_true")
+    s = sub.add_parser("rm"); s.add_argument("id")
+    s = sub.add_parser("ls"); s.add_argument("--json", action="store_true"); s.add_argument("--all", action="store_true")
+    s = sub.add_parser("show"); s.add_argument("id"); s.add_argument("--json", action="store_true")
+    s = sub.add_parser("news"); s.add_argument("--project"); s.add_argument("--all", action="store_true")
+    s = sub.add_parser("take"); s.add_argument("id"); s.add_argument("--by")
+    s = sub.add_parser("move"); s.add_argument("id"); s.add_argument("place", type=int)
+    s = sub.add_parser("initiative"); s.add_argument("name"); s.add_argument("--about"); s.add_argument("--rename")
+    s.add_argument("--place", type=int); s.add_argument("--rm", action="store_true")
+    sub.add_parser("initiatives")
+    s = sub.add_parser("unpin"); s.add_argument("id")
+    sub.add_parser("arrange")
+    sub.add_parser("lint")
+    sub.add_parser("path")
+    return p
+
+
+def main(argv=None) -> int:
+    a = parser().parse_args(argv)
+    if a.cmd == "path":
+        print(store_path())
+        return 0
+    writes = a.cmd in ("add", "edit", "artifact", "status", "done", "rm", "take", "move", "unpin", "arrange", "initiative")
+    try:
+        with Store(store_path(), write=writes) as st:
+            if a.cmd == "add":
+                cmd_add(a, st)
+            elif a.cmd == "edit":
+                cmd_edit(a, st)
+            elif a.cmd == "artifact":
+                cmd_artifact(a, st)
+            elif a.cmd == "status":
+                set_status(st, a.id, a.status, a.by, a.with_steps)
+            elif a.cmd == "done":
+                set_status(st, a.id, "done", a.by, a.with_steps)
+            elif a.cmd == "rm":
+                st.remove(a.id); st.save(); print(f"removed {a.id}")
+            elif a.cmd == "news":
+                cmd_news(a, st)
+            elif a.cmd == "take":
+                cmd_take(a, st)
+            elif a.cmd == "move":
+                cmd_move(a, st)
+            elif a.cmd == "initiative":
+                cmd_initiative(a, st)
+            elif a.cmd == "initiatives":
+                cmd_initiatives(a, st)
+            elif a.cmd == "unpin":
+                st.find(a.id).pop("place", None); st.save(); print(f"{a.id}: sorts itself")
+            elif a.cmd == "arrange":
+                if arrange(st.data["items"]):
+                    st.save()
+            elif a.cmd == "ls":
+                cmd_ls(a, st)
+            elif a.cmd == "show":
+                cmd_show(a, st)
+            elif a.cmd == "lint":
+                return cmd_lint(a, st)
+    except StrapError as e:
+        print(f"strap: {e}", file=sys.stderr)
+        return 2
+    except OSError as e:
+        print(f"strap: can't use the list at {e.filename or store_path()}: {e.strerror}; nothing was written", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

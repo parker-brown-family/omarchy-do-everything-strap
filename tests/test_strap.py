@@ -1,0 +1,290 @@
+"""bin/strap: the rules the store must always keep, tested through the command."""
+import datetime, json, os, subprocess, sys, tempfile, unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+STRAP = os.environ.get("STRAP_BIN") or str(Path(__file__).resolve().parent.parent / "bin" / "strap")
+
+
+class StrapTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.env = dict(os.environ, STRAP_FILE=f"{self.dir.name}/strap.json", STRAP_BY="test")
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def run_strap(self, *args, ok=True):
+        r = subprocess.run([STRAP, *args], env=self.env, capture_output=True, text=True)
+        if ok:
+            self.assertEqual(r.returncode, 0, r.stderr)
+        return r
+
+    def add(self, title="Task", *extra):
+        return self.run_strap("add", title, "--why", "because", "--done-when", "it is done", "--asked", "their words", *extra).stdout.strip()
+
+    def store(self):
+        return json.loads(Path(self.env["STRAP_FILE"]).read_text())
+
+    def test_an_item_without_why_or_done_when_is_refused_and_nothing_is_written(self):
+        r = self.run_strap("add", "Vague", "--why", "x", ok=False)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("--done-when", r.stderr)
+        self.assertFalse(Path(self.env["STRAP_FILE"]).exists())
+
+    def test_an_item_needs_an_author(self):
+        env = dict(self.env); env.pop("STRAP_BY")
+        r = subprocess.run([STRAP, "add", "T", "--why", "w", "--done-when", "d"], env=env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("--by", r.stderr)
+
+    def test_ids_are_never_reused_after_a_remove(self):
+        a, b = self.add("A"), self.add("B")
+        self.run_strap("rm", b)
+        self.assertEqual(self.add("C"), "s3")
+        self.assertEqual(a, "s1")
+
+    def test_steps_get_dotted_ids_under_their_item(self):
+        parent = self.add("Apply to 10 jobs")
+        self.assertEqual(self.add("one", "--parent", parent), "s1.1")
+        self.assertEqual(self.add("two", "--parent", parent), "s1.2")
+        self.run_strap("rm", "s1.2")
+        self.assertEqual(self.add("three", "--parent", parent), "s1.3")
+
+    def test_an_artifact_that_does_not_exist_is_refused(self):
+        item = self.add()
+        r = self.run_strap("artifact", item, "Ghost", "/no/such/file.pdf", ok=False)
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(self.store()["items"][0]["artifacts"], [])
+
+    def test_artifact_kinds_and_absolute_paths(self):
+        f = Path(self.dir.name) / "letter.pdf"; f.write_text("%PDF")
+        item = self.add("With file", "--artifact", f"Letter={f}", "--artifact", "Site=https://example.com")
+        arts = self.store()["items"][0]["artifacts"]
+        self.assertEqual([a["kind"] for a in arts], ["pdf", "url"])
+        self.assertTrue(arts[0]["primary"])
+        self.assertTrue(Path(arts[0]["path"]).is_absolute())
+
+    def test_lint_finds_a_file_deleted_after_it_was_attached(self):
+        f = Path(self.dir.name) / "gone.html"; f.write_text("x")
+        self.add("T", "--artifact", f"Page={f}")
+        f.unlink()
+        r = self.run_strap("lint", ok=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("is gone", r.stdout)
+
+    def test_twenty_agents_adding_at_once_get_twenty_ids_and_a_valid_store(self):
+        with ThreadPoolExecutor(20) as pool:
+            ids = list(pool.map(lambda n: self.add(f"T{n}"), range(20)))
+        self.assertEqual(len(set(ids)), 20)
+        self.assertEqual(len(self.store()["items"]), 20)
+
+    def test_a_corrupt_store_is_reported_not_overwritten(self):
+        p = Path(self.env["STRAP_FILE"]); p.write_text("{not json")
+        r = self.run_strap("add", "T", "--why", "w", "--done-when", "d", ok=False)
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(p.read_text(), "{not json")
+
+    def test_a_local_file_url_gets_the_same_checks_as_a_path(self):
+        item = self.add()
+        r = self.run_strap("artifact", item, "Ghost", "file:///no/such/application.pdf", ok=False)
+        self.assertEqual(r.returncode, 2)
+        f = Path(self.dir.name) / "my letter#final.pdf"; f.write_text("%PDF")
+        self.run_strap("artifact", item, "Letter", "file://" + __import__("urllib.parse").parse.quote(str(f)))
+        art = self.store()["items"][0]["artifacts"][0]
+        self.assertEqual(art["path"], str(f))
+        self.assertEqual(art["kind"], "pdf")
+
+    def test_an_item_with_open_steps_cannot_be_closed_by_accident(self):
+        parent = self.add("Apply to 10 jobs")
+        self.add("one", "--parent", parent)
+        r = self.run_strap("done", parent, ok=False)
+        self.assertIn("open steps", r.stderr)
+        self.assertEqual(self.store()["items"][0]["status"], "open")
+        self.run_strap("done", parent, "--with-steps")
+        self.assertEqual(self.store()["items"][0]["steps"][0]["status"], "done")
+
+    def test_steps_are_one_level_deep(self):
+        parent = self.add("P")
+        step = self.add("S", "--parent", parent)
+        r = self.run_strap("add", "G", "--why", "w", "--done-when", "d", "--parent", step, ok=False)
+        self.assertIn("one level", r.stderr)
+
+    def test_a_folder_it_cannot_write_gives_one_plain_line(self):
+        self.add("A")
+        os.chmod(self.dir.name, 0o500)
+        try:
+            r = self.run_strap("done", "s1", ok=False)
+        finally:
+            os.chmod(self.dir.name, 0o700)
+        self.assertEqual(r.returncode, 2)
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertIn("nothing was written", r.stderr)
+        self.assertEqual(self.store()["items"][0]["status"], "open")
+
+    def test_edit_changes_wording_but_never_blanks_it(self):
+        item = self.add("AI Engineer")
+        self.run_strap("edit", item, "--title", "Riverside · Planning grant")
+        self.assertEqual(self.store()["items"][0]["title"], "Riverside · Planning grant")
+        r = self.run_strap("edit", item, "--why", "  ", ok=False)
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(self.store()["items"][0]["why"], "because")
+
+    def test_ratings_are_set_by_word_or_number_cleared_by_none_and_absent_when_unrated(self):
+        item = self.add("Strut pickup")
+        self.assertNotIn("priority", self.store()["items"][0])
+        self.assertIn("priority not rated", self.run_strap("show", item).stdout)
+        self.run_strap("edit", item, "--priority", "P1", "--difficulty", "hard")
+        it = self.store()["items"][0]
+        self.assertEqual((it["priority"], it["difficulty"]), (1, 3))
+        r = self.run_strap("edit", item, "--difficulty", "warp", ok=False)
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(self.store()["items"][0]["difficulty"], 3)
+        self.run_strap("edit", item, "--priority", "none")
+        self.assertNotIn("priority", self.store()["items"][0])
+
+    def order(self):
+        return [i["id"] for i in self.store()["items"]]
+
+    def person(self, *args):
+        return self.run_strap("status", *args, "--by", "person")
+
+    def day(self, n):
+        return (datetime.date.today() + datetime.timedelta(days=n)).isoformat()
+
+    def test_a_due_date_is_real_and_read_back_with_its_weekday(self):
+        self.add("Key")
+        self.assertIn("Sunday, December 20, 2026", self.run_strap("edit", "s1", "--due", "2026-12-20").stderr)
+        for bad in ("Saturday Dec 20", "2026-02-30", "20261220"):
+            self.assertIn("--due", self.run_strap("edit", "s1", "--due", bad, ok=False).stderr)
+        self.run_strap("edit", "s1", "--expects", "Sam", "--due", "none")
+        it = self.store()["items"][0]
+        self.assertEqual((it.get("due"), it["expects"]), (None, "Sam"))
+
+    def test_lint_names_a_date_that_is_only_in_the_words(self):
+        self.add("Strut pickup, Tuesday 9 to 3")
+        self.assertIn("'Tuesday' but has no --due", self.run_strap("lint", ok=False).stdout)
+        self.run_strap("edit", "s1", "--due", self.day(1))
+        self.run_strap("lint")
+
+    def test_cards_due_by_tomorrow_come_first_then_priority(self):
+        self.add("a"); self.add("b", "--priority", "1"); self.add("c", "--due", self.day(1)); self.add("d", "--due", self.day(9))
+        self.assertEqual(self.order(), ["s3", "s2", "s4", "s1"])
+
+    def test_a_moved_card_stays_put_whatever_is_rated_or_added(self):
+        for n in "abcd":
+            self.add(n)
+        self.run_strap("move", "s4", "1")
+        self.add("e", "--priority", "1")
+        self.assertEqual(self.order(), ["s4", "s5", "s1", "s2", "s3"])
+        # Moving another past it shifts it one place, and both then hold.
+        self.run_strap("move", "s3", "1")
+        self.run_strap("edit", "s2", "--priority", "1")
+        self.assertEqual(self.order(), ["s3", "s4", "s2", "s5", "s1"])
+        self.run_strap("unpin", "s3")
+        self.assertEqual(self.order(), ["s2", "s4", "s5", "s1", "s3"])
+        self.assertIn("5 places", self.run_strap("move", "s1", "6", ok=False).stderr)
+
+    def test_a_step_moves_within_its_card(self):
+        self.add("a")
+        for n in "xyz":
+            self.add(n, "--parent", "s1")
+        self.run_strap("move", "s1.3", "1")
+        self.assertEqual([s["id"] for s in self.store()["items"][0]["steps"]], ["s1.3", "s1.1", "s1.2"])
+
+    def test_a_tick_is_news_in_that_project_until_one_agent_takes_it(self):
+        self.add("a", "--project", "/srv/app"); self.add("b", "--project", "/srv/other")
+        self.assertEqual(self.run_strap("news", "--all").stdout, "")
+        self.person("s1", "done")
+        for folder, hears in (("/srv/app", True), ("/srv/app/sub", True), ("/srv/other", False), ("/srv/application", False)):
+            self.assertEqual("s1 a: ticked done" in self.run_strap("news", "--project", folder).stdout, hears, folder)
+        self.run_strap("take", "s1", "--by", "claude")
+        self.assertIn("claude already took it", self.run_strap("take", "s1", "--by", "codex", ok=False).stderr)
+        self.assertEqual(self.run_strap("news", "--all").stdout, "")
+        # An agent acted on it and they reopen it: that is news again.
+        self.person("s1", "open")
+        self.assertIn("s1 a: reopened", self.run_strap("news", "--all").stdout)
+
+    def test_a_tick_undone_before_any_agent_took_it_is_no_news(self):
+        self.add("a")
+        self.person("s1", "done"); self.person("s1", "open")
+        self.assertEqual(self.run_strap("news", "--all").stdout, "")
+
+    def test_an_agent_closing_its_own_item_is_no_news(self):
+        self.add("a")
+        self.run_strap("done", "s1", "--by", "claude")
+        self.assertEqual(self.run_strap("news", "--all").stdout, "")
+
+    def refused(self, *args):
+        was = self.store()
+        r = self.run_strap(*args, ok=False)
+        self.assertEqual((r.returncode, self.store()), (2, was))
+        return r.stderr
+
+    def test_a_card_says_they_asked_or_why_no_agent_can_do_it_and_a_step_need_not(self):
+        self.add("Apply to 10 jobs")
+        self.assertIn("--needs-them", self.refused("add", "Review my work", "--why", "w", "--done-when", "d"))
+        self.run_strap("add", "Riverside", "--parent", "s1", "--why", "w", "--done-when", "d")
+        self.run_strap("add", "Sign in to the bank", "--why", "w", "--done-when", "d", "--needs-them", "it wants their phone")
+        self.assertIn("only them: it wants their phone", self.run_strap("show", "s2").stdout)
+        self.assertIn("they said: their words", self.run_strap("show", "s1").stdout)
+
+    def test_nearly_the_same_card_twice_is_refused_until_called_separate(self):
+        self.add("Reply to Sam about the estimate")
+        again = ("add", "Reply to Sam about the estimates", "--why", "w", "--done-when", "d", "--asked", "x")
+        self.assertIn("s1 'Reply to Sam about the estimate' is already there", self.refused(*again))
+        self.run_strap(*again, "--separate")
+        self.person("s1", "done"); self.person("s2", "done")
+        self.run_strap(*again)
+
+    def test_three_unasked_cards_from_one_folder_is_all_they_get(self):
+        card = lambda title, folder, *why: ("add", title, "--why", "w", "--done-when", "d", "--project", folder, *why)
+        for t in ("Sign in", "Pick a price", "Call the bank"):
+            self.run_strap(*card(t, "/srv/a", "--needs-them", "theirs"))
+        self.assertIn("s1, s2, s3 from this folder", self.refused(*card("Approve the form", "/srv/a", "--needs-them", "theirs")))
+        self.run_strap(*card("Approve the form", "/srv/b", "--needs-them", "theirs"))
+        self.run_strap(*card("Book the hall", "/srv/a", "--asked", "book the hall"))
+
+    def test_a_card_with_a_start_day_waits_at_the_end_and_comes_forward_on_it(self):
+        self.add("one", "--from", self.day(7)); self.add("two"); self.add("three", "--priority", "1")
+        self.assertEqual(self.order(), ["s3", "s2", "s1"])
+        self.run_strap("edit", "s1", "--from", self.day(0))
+        self.assertEqual(self.order(), ["s1", "s3", "s2"])
+        self.run_strap("edit", "s2", "--due", self.day(1))
+        self.assertEqual(self.order(), ["s2", "s1", "s3"])
+        self.assertIn("after it is due", self.refused("edit", "s2", "--from", self.day(5)))
+        self.assertIn("--from", self.refused("edit", "s2", "--from", "next week"))
+
+    def test_lint_names_a_later_that_is_only_in_the_words(self):
+        self.add("Climbing trip", "--asked", "a climbing trip after Easter")
+        self.assertIn("'after Easter' but has no --from", self.run_strap("lint", ok=False).stdout)
+        self.run_strap("edit", "s1", "--from", self.day(30))
+        self.run_strap("lint")
+
+    def test_only_they_say_no_and_the_agent_hears_it(self):
+        self.add("a"); self.add("x", "--parent", "s1"); self.add("y", "--parent", "s1")
+        self.assertIn("only the person", self.run_strap("status", "s1", "dropped", "--by", "claude", ok=False).stderr)
+        self.person("s1.1", "dropped")
+        self.assertIn("s1.1 x: turned down, not doing this", self.run_strap("news", "--all").stdout)
+        # A step they said no to no longer holds the card open, or counts in it.
+        self.assertIn("[0/1]", self.run_strap("ls").stdout)
+        self.run_strap("done", "s1.2", "--by", "claude"); self.person("s1", "done")
+
+    def test_cards_belong_to_initiatives_they_named(self):
+        self.run_strap("initiative", "Garden", "--about", "Beds, trees and the shed")
+        self.assertIn("there is Garden", self.run_strap("add", "x", "--why", "w", "--done-when", "d", "--initiative", "Gardn", ok=False).stderr)
+        self.add("a", "--initiative", "garden"); self.add("b")
+        self.add("step", "--parent", "s1")
+        self.assertIn("on the card", self.run_strap("edit", "s1.1", "--initiative", "garden", ok=False).stderr)
+        self.assertEqual(self.run_strap("lint", ok=False).stdout.count("belongs to no initiative"), 1)
+        # Renaming keeps its cards; removing one that has cards is refused.
+        self.run_strap("initiative", "Garden", "--rename", "Back yard")
+        self.assertIn("for:       Back yard", self.run_strap("show", "s1").stdout)
+        self.assertIn("still has cards (s1)", self.run_strap("initiative", "back yard", "--rm", ok=False).stderr)
+        self.run_strap("edit", "s1", "--initiative", "none")
+        self.run_strap("initiative", "i1", "--rm")
+        self.assertEqual(self.store()["initiatives"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()

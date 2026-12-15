@@ -1,0 +1,95 @@
+# Do Everything Strap
+
+Your agents can do a lot. This is the list of what they can't: the form to sign, the price to pick, the tile to look at.
+
+It is an [Omarchy](https://omarchy.org) shell plugin. Agents put cards on it, each with the files you need to act. You never type a card. You tick it, move it, or say no, and the agent that asked hears your answer the next time it starts in that project.
+
+![A card with three steps, one done, and the files for the step that is lit](docs/img/strap.png)
+
+## Install
+
+Needs Omarchy 4, and Claude Code for the two buttons that open an agent.
+
+```bash
+omarchy plugin add https://github.com/parker-brown-family/omarchy-do-everything-strap.git --enable
+```
+
+Then say this to your agent:
+
+> Read ~/.config/omarchy/plugins/brownfamilysports.strap/skill/setup.md and set the strap up for me.
+
+It links the `strap` command and the `/strap` skill, looks at how you already work, and asks you one round of questions: what you are about, where other things go, what is always yours. It offers to bind a key and to add a hook that tells Claude Code what you ticked, and does either only if you say yes.
+
+Your answers go in `~/.config/strap/preferences.md`, on your machine. The skill reads that file first, and it wins wherever the two disagree. So the skill updates with the plugin, and what you taught it stays yours. When you correct a card, the agent adds a line there.
+
+## Use
+
+Type `/strap` and whatever is in your head:
+
+> /strap just got off the phone with a friend, we're planning a climbing trip after Easter, build us a page for it
+
+The page is the agent's job, so it builds it. Agreeing the days is yours, so that becomes a card, due before Easter, with the page attached.
+
+A card says why it matters and what done looks like. It can have steps, a date, a day to start, someone who is waiting, a priority and a difficulty. One due by tomorrow goes to the front. One that starts next week waits at the end, dimmed, until its day. What nobody told the agent shows as "no date" or "not rated".
+
+Above the cards are your **initiatives**: what you are about. A project is a folder; an initiative is why the folder exists. Pick one to see only its cards.
+
+## What keeps it short
+
+A list that agents can write to fills up. So `strap add` turns a card away when:
+
+- it has no reason to be there. Every card quotes you asking for it, or says why no agent can do it, and you see which;
+- it is nearly a copy of one already open;
+- three cards you never asked for already wait from the same folder.
+
+## Keys
+
+The whole strap runs without a mouse. **F1** lists every key, and typing there filters them.
+
+| Key | Does |
+|---|---|
+| ← → | along the row you are in: initiatives, cards or steps (**Shift** moves the card from anywhere) |
+| ↓ ↑ | the next section: initiatives, cards, steps, files |
+| [ ] | the initiative before or after, from anywhere; **0** shows all the cards |
+| / | find anything, ticked cards too. **Enter** goes to the result, **Ctrl+Enter** opens its document |
+| Space | tick what is lit and go to the next; **U** takes it back |
+| Delete | not doing this |
+| Ctrl ← → | move the lit card, step or initiative. A mouse can pull cards too |
+| Enter | read the lit file, or the main file of what is lit |
+| A, + | open an agent about this card, or to add one |
+
+![Search, with the result drawn inside its step, its card and its initiative](docs/img/find.png)
+
+To call it from anywhere, in `~/.config/hypr/bindings.lua`:
+
+```lua
+o.bind("SUPER + D", "Do Everything Strap", "omarchy-shell strap summon")
+```
+
+## Files
+
+A file opens floating over the strap instead of taking a tile. HTML gets a browser window of its own when your browser is a Chromium one. Only document types open; anything else an agent attached can be dragged or its path copied, never run. Dragging needs [ripdrag](https://github.com/nik012003/ripdrag).
+
+## For agents
+
+`skill/SKILL.md` is what they are told, and `strap --help` lists the commands. The list is one JSON file, `~/.local/state/strap/strap.json`, written only by `strap`.
+
+```bash
+strap add "Pick a price" --by claude --needs-them "It's your money" --why "The page is ready to go live" --done-when "a price is on the page"
+strap news                     # what was ticked or turned down, for this folder
+strap take s1 --by claude      # one agent picks an answer up; a second is refused
+strap lint                     # dead files, dates that are only in the words
+```
+
+**+** and **A** start `claude`, in [Terminal Delight](https://github.com/parker-brown-family/terminal-delight) when it is running and in your terminal when it isn't. They pass the card with a Claude Code option, so other agents won't work there yet. `/strap` itself works in any agent that reads skills.
+
+## Tests
+
+```bash
+python3 -m unittest tests/test_strap.py tests/test_open.py tests/test_skill.py
+python3 -m unittest tests/test_keys.py  # real key presses on a private X display
+tests/reader.sh                         # where an opened file lands, in a private Hyprland
+tests/render.sh STORE.json OUT.png      # the window on a private X display
+```
+
+MIT licence.

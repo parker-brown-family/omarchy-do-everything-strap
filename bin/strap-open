@@ -1,0 +1,200 @@
+#!/usr/bin/env -S python3 -I
+"""strap-open: "read" on the strap. Opens only document types, in the program
+this desktop already uses for that type, chosen by the file's extension.
+
+An agent can attach any path, and a desktop handler can be a program that runs
+its file (a .desktop entry that starts Python in a terminal). So the type is
+decided here from the extension, never sniffed from the contents, and anything
+outside the list is refused: "path" and "drag" still work for it.
+
+On Hyprland the window opens floating, over the strap and against the right of
+the screen, instead of taking a tile. A page opens in a browser window of its
+own, since a new tab in a tiled browser could not float.
+
+A brief that takes notes opens through the briefing skill's save service, so
+what is written on it lands in the file, where an agent can read it. Opened
+from disk, the same notes would stay inside the browser.
+
+  strap-open PATH_OR_URL [--dry-run]
+"""
+import json, os, re, shlex, shutil, subprocess, sys
+from pathlib import Path
+from urllib.parse import urlparse
+
+READABLE = {
+    ".pdf": "application/pdf", ".html": "text/html", ".htm": "text/html",
+    ".md": "text/markdown", ".markdown": "text/markdown", ".txt": "text/plain",
+    ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif",
+    ".svg": "image/svg+xml", ".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime",
+    ".mp3": "audio/mpeg", ".wav": "audio/x-wav", ".csv": "text/csv",
+}
+
+
+def refuse(msg):
+    subprocess.run(["notify-send", "-a", "Do Everything Strap", "Can't read this here", msg])
+    print(f"strap-open: {msg}", file=sys.stderr)
+    sys.exit(3)
+
+
+def desktop_file(mime):
+    name = subprocess.run(["xdg-mime", "query", "default", mime], capture_output=True, text=True).stdout.strip()
+    if not name:
+        return None
+    dirs = [os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local/share")]
+    dirs += (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":")
+    for d in dirs:
+        f = Path(d) / "applications" / name
+        if f.is_file():
+            return str(f)
+    return None
+
+
+# Browsers that open a page in a window of its own with --app=, and the class
+# such a window gets; an ordinary browser window never has it.
+APP_BROWSER = re.compile(r"chrom|brave|edge|vivaldi|helium|opera", re.I)
+APP_WINDOW = "(chrome|chromium|brave|msedge|vivaldi|helium|opera)-.*"
+TERMINALS = "foot|footclient|[Aa]lacritty|kitty|com.mitchellh.ghostty|org.omarchy.*|xdg-terminal.*"
+RULE_SECONDS = 8
+
+
+def entry(app):
+    """Exec's program, Terminal= and StartupWMClass= of a .desktop file's main section."""
+    got, section = {}, ""
+    for line in Path(app).read_text(errors="replace").splitlines():
+        if line.startswith("["):
+            section = line
+        elif section == "[Desktop Entry]" and "=" in line:
+            k, v = line.split("=", 1)
+            got.setdefault(k.strip(), v.strip())
+    try:
+        program = shlex.split(got.get("Exec", ""))[0]
+    except (ValueError, IndexError):
+        program = ""
+    return program, got.get("Terminal", "").lower() == "true", got.get("StartupWMClass", "")
+
+
+BRIEF = Path(os.environ.get("STRAP_BRIEF") or Path.home() / ".claude/skills/briefing/scripts/brief.py")
+
+
+FILE_LINKS = 20
+
+
+def saving_url(page):
+    """The address that saves notes into this page, or None to open it from
+    disk: not a brief, no save service here, or a page built out of links
+    straight to files, which a served page is not allowed to follow. A few such
+    links are worth losing for saved notes; a checklist of 200 is not."""
+    try:
+        text = page.read_text(errors="replace")
+    except OSError:
+        return None
+    if "<!-- briefing:" not in text or 'id="report-notes"' not in text or not BRIEF.is_file():
+        return None
+    if len(re.findall(r"""href=["']file:""", text, re.I)) > FILE_LINKS:
+        return None
+    try:
+        r = subprocess.run(["python3", str(BRIEF), "review", "--no-open", str(page)], capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print(f"strap-open: notes on this page will not save: {e}", file=sys.stderr)
+        return None
+    url = re.search(r"^http://127\.0\.0\.1:\d+/\S+$", r.stdout, re.M)
+    if r.returncode or not url:
+        print(f"strap-open: notes on this page will not save: {r.stderr.strip()[-200:]}", file=sys.stderr)
+        return None
+    return url.group(0)
+
+
+def place(mon):
+    """Where the reading window goes on this monitor: (w, h, x, y) in its own
+    pixels. 90% of the height under the bar; 65% of the width on a wide screen,
+    more as the screen gets taller, to 90%; 5% left free on the right."""
+    w, h = mon["width"], mon["height"]
+    if mon.get("transform", 0) % 2:
+        w, h = h, w
+    w, h = w / mon["scale"], h / mon["scale"]
+    left, top, right, bottom = mon.get("reserved") or (0, 0, 0, 0)
+    uw, uh = w - left - right, h - top - bottom
+    share = min(0.90, max(0.65, 0.65 + (1.6 - w / h) * 0.3))
+    ww, wh = round(uw * share), round(uh * 0.90)
+    return ww, wh, round(left + uw * 0.95 - ww), round(top + (uh - wh) / 2)
+
+
+def float_next(classes):
+    """Ask Hyprland to float the next window of these classes, for a few
+    seconds only: the same programs opened any other way keep their tiles."""
+    if not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") or not shutil.which("hyprctl"):
+        return
+    try:
+        mons = json.loads(subprocess.run(["hyprctl", "monitors", "-j"], capture_output=True, text=True, timeout=3).stdout)
+        w, h, x, y = place(next(m for m in mons if m["focused"]))
+        lua = f"""
+          strap_reader_turn = (strap_reader_turn or 0) + 1
+          local turn = strap_reader_turn
+          if strap_reader then strap_reader:set_enabled(false) end
+          strap_reader = hl.window_rule({{ match = {{ class = {json.dumps("^(" + classes + ")$")} }}, float = true, size = {{ {w}, {h} }}, move = {{ {x}, {y} }} }})
+          hl.timer(function() if strap_reader_turn == turn then strap_reader:set_enabled(false) end end, {{ timeout = {RULE_SECONDS * 1000}, type = "oneshot" }})
+        """
+        r = subprocess.run(["hyprctl", "eval", " ".join(lua.split())], capture_output=True, text=True, timeout=3)
+        if r.stdout.strip() != "ok":
+            print(f"strap-open: it will open as a tile: {r.stdout.strip() or r.stderr.strip()}", file=sys.stderr)
+    except (OSError, ValueError, KeyError, StopIteration, subprocess.TimeoutExpired) as e:
+        print(f"strap-open: it will open as a tile: {e}", file=sys.stderr)
+
+
+def main(argv):
+    dry = "--dry-run" in argv
+    args = [a for a in argv if a != "--dry-run"]
+    if len(args) != 1:
+        print(__doc__, file=sys.stderr)
+        return 2
+    target = args[0]
+    scheme = urlparse(target).scheme.lower()
+    classes = ""
+    if scheme in ("http", "https"):
+        cmd = ["xdg-open", target]
+        web = target
+    else:
+        web = ""
+        if scheme == "file":
+            from urllib.parse import unquote
+            target = unquote(urlparse(target).path)
+        elif scheme:
+            refuse(f"{scheme}: links are not opened from the strap")
+        p = Path(target)
+        if p.is_dir():
+            mime = "inode/directory"
+        elif p.is_file():
+            mime = READABLE.get(p.suffix.lower())
+            if not mime:
+                refuse(f"{p.name}: not a document type the strap reads; use path or drag")
+        else:
+            refuse(f"{target} is gone")
+        app = desktop_file(mime)
+        if not app:
+            refuse(f"no program is set to open {mime}")
+        cmd = ["gio", "launch", app, str(p)]
+        if mime == "text/html":
+            web = (None if dry else saving_url(p.resolve())) or p.resolve().as_uri()
+        else:
+            program, terminal, wm_class = entry(app)
+            # A window's class is named after its program, its entry or neither
+            # exactly: zathura's is org.pwmt.zathura.
+            classes = TERMINALS if terminal else "|".join(
+                [".*" + re.escape(Path(program).name) + ".*"] + [re.escape(n) for n in (wm_class, Path(app).stem) if n])
+    if web:
+        browser = desktop_file("text/html")
+        program = entry(browser)[0] if browser else ""
+        if APP_BROWSER.search(Path(program).name):
+            cmd, classes = [program, f"--app={web}"], APP_WINDOW
+    if dry:
+        print(" ".join(cmd))
+        return 0
+    if classes:
+        float_next(classes)
+    if shutil.which("uwsm-app"):
+        cmd = ["uwsm-app", "--"] + cmd
+    os.execvp(cmd[0], cmd)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

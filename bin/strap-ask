@@ -1,0 +1,73 @@
+#!/bin/bash
+# strap-ask: the strap's only way in. Opens a Claude for you instead of a
+# text box, in the running Terminal Delight on workspace 1 when there is one,
+# ready for your first words: no turn runs before you can type. With no Terminal
+# Delight it opens in the desktop's own terminal.
+#
+#   strap-ask                 + on the strap: a new agent in the strap's desk folder
+#   strap-ask --item s4       "ask about this": an agent in the item's project, told the item
+#   strap-ask --initiative Garden  + while that initiative is picked: the desk agent, told which
+#   strap-ask --dry-run ...   print what would run, and whether Terminal Delight answered
+#
+# STRAP_DESK (default ~/.local/state/strap/desk) is where a + agent starts; it gets an
+# AGENTS.md from this plugin the first time. STRAP_AGENT (default claude) is the
+# command, STRAP_WORKSPACE (default 1) the Terminal Delight workspace.
+set -uo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/.." && pwd)
+item="" initiative="" dry=0
+while (($#)); do
+  case $1 in
+    --item) item=${2:?--item needs an id}; shift 2 ;;
+    --initiative) initiative=${2:?--initiative needs a name}; shift 2 ;;
+    --dry-run) dry=1; shift ;;
+    *) echo "strap-ask: unknown argument $1" >&2; exit 2 ;;
+  esac
+done
+desk=${STRAP_DESK:-${XDG_STATE_HOME:-$HOME/.local/state}/strap/desk}
+agent=${STRAP_AGENT:-claude}
+ws=${STRAP_WORKSPACE:-1}
+
+# No first turn: Claude opens straight to an empty prompt, so you type the
+# moment the tab appears. What the agent needs comes in with it instead of as
+# a message it must answer first: the desk's AGENTS.md (loaded at boot), or
+# the item itself, added to the system prompt.
+# Handed over as a file, so no shell quoting stands between the text and Claude.
+tell() { # NAME TEXT
+  local dir=${XDG_RUNTIME_DIR:-/tmp}/strap
+  local file=$dir/ask-$1.md
+  if ((dry)); then echo "context for $file:"; printf '%s\n' "$2"; else
+    mkdir -p -m 700 "$dir" && printf '%s\n' "$2" >"$file" || { echo "strap-ask: can't write $file" >&2; exit 2; }
+  fi
+  run="$agent --append-system-prompt-file $(printf '%q' "$file")"
+}
+if [[ -z $item ]]; then
+  cwd=$desk
+  # The desk's AGENTS.md is a link to this plugin's copy, so it never goes stale.
+  if [[ ! -L $desk/AGENTS.md && $dry == 0 ]]; then
+    mkdir -p "$desk" && ln -sfn "$root/skill/desk.md" "$desk/AGENTS.md" && ln -sfn AGENTS.md "$desk/CLAUDE.md"
+  fi
+  run=$agent
+  [[ -n $initiative ]] && tell initiative "The person pressed + on their Do Everything Strap with the initiative \"$initiative\" picked. Unless they say otherwise, what they want added belongs to it: pass --initiative with that name."
+else
+  shown=$("$here/strap" show "$item") || exit 2
+  json=$("$here/strap" show "$item" --json) || exit 2
+  project=$(printf '%s' "$json" | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("project",""))')
+  cwd=${project:-$desk}
+  [[ -d $cwd ]] || cwd=$desk
+  context="The person pressed 'ask about this' on Do Everything Strap item $item and will tell you what they want done with it. The item, as \`$here/strap show $item\` prints it. The strap skill ($root/skill/SKILL.md) says how to change it:
+
+$shown"
+  tell "$item" "$context"
+fi
+
+if terminal-delight ctl ping --workspace "$ws" >/dev/null 2>&1; then
+  via=(terminal-delight ctl request-tab --cwd "$cwd" --run "$run" --from "Do Everything Strap" --workspace "$ws")
+else
+  via=(uwsm-app -- xdg-terminal-exec --dir="$cwd" -e bash -lc "$run")
+fi
+if ((dry)); then
+  printf '%q ' "${via[@]}"; echo
+  exit 0
+fi
+exec "${via[@]}"

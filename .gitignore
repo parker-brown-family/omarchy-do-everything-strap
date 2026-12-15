@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+tests/shots/
+*.lock
+
+# Plans and notes that are not for publishing.
+docs/plans/
+CLAUDE.local.md

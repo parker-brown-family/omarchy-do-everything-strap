@@ -1,0 +1,392 @@
+"""The strap window driven by real key presses, on a private X display.
+
+Nothing reaches the desktop this runs from: Xvfb holds the window, and every
+program the window can start is a stand-in that writes to a log.
+"""
+import json, os, random, shutil, subprocess, tempfile, time, unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+OMARCHY = os.environ.get("OMARCHY_PATH") or "/usr/share/omarchy"
+SHELL = """
+import Quickshell
+import Quickshell.Io
+import QtQuick
+import "plugin" as Plugin
+ShellRoot {
+  Plugin.Service { id: svc; Component.onCompleted: shown = true }
+  IpcHandler {
+    target: "probe"
+    function state(): string {
+      var w = svc.window
+      return JSON.stringify({ shown: svc.shown, focused: w.focused, at: w.at, item: w.item ? w.item.id : "", step: w.step ? w.step.id : "",
+        file: w.files.length ? w.files[w.fileAt].art.label : "", help: w.helpOpen, query: w.helpQuery, top: w.helpFound.length ? w.helpFound[w.helpPick].says : "", hits: w.helpFound.length, said: w.said, ini: w.ini.name, shows: w.items.map(function(i) { return i.id }).join(" "), find: w.findOpen, typed: w.finder.query, hit: w.finder.hit ? w.finder.hit.id : "", found: w.finder.found.map(function(h) { return h.id }).join(" "), counts: svc.openCount + " open, " + svc.waitingCount + " yours, " + svc.laterCount + " later", zoom: svc.zoom, trouble: svc.actionError })
+    }
+  }
+}
+"""
+
+
+def art(label, **kw):
+    return {"label": label, "kind": "file", "path": f"/tmp/{label}", **kw}
+
+
+def card(id, status="open", steps=(), artifacts=()):
+    return {"id": id, "title": f"Card {id}", "why": "w", "done_when": "d", "status": status, "by": "test",
+            "project": "", "created": "x", "updated": "x", "artifacts": list(artifacts), "steps": list(steps)}
+
+
+def step(id, status="open", artifacts=()):
+    return {"id": id, "title": f"Step {id}", "why": "w", "done_when": "d", "status": status, "by": "test",
+            "created": "x", "updated": "x", "artifacts": list(artifacts)}
+
+
+STORE = [
+    card("s1", steps=[step("s1.1", "done"), step("s1.2", artifacts=[art("two")]), step("s1.3")], artifacts=[art("one")]),
+    card("s2", "waiting", artifacts=[art("plain"), art("main", primary=True)]),
+    card("s3"),
+    card("s4", "waiting"),
+]
+
+
+@unittest.skipUnless(all(map(shutil.which, ("Xvfb", "quickshell", "xdotool"))) and Path(OMARCHY, "shell/Commons").exists(),
+                     "needs Xvfb, quickshell, xdotool and the Omarchy shell")
+class KeysTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        sh, fake = self.dir / "shell", self.dir / "bin"
+        (sh / "plugin").mkdir(parents=True); fake.mkdir(); (self.dir / "rt").mkdir(mode=0o700)
+        for d in ("Commons", "Ui"):
+            (sh / d).symlink_to(f"{OMARCHY}/shell/{d}")
+        for f in ("Service.qml", "StrapWindow.qml", "StrapKeys.qml", "KeyHelp.qml", "StrapFind.qml", "strap.desktop"):
+            shutil.copy(REPO / f, sh / "plugin")
+        shutil.copytree(REPO / "bin", sh / "plugin/bin")
+        # The agent opener is a stand-in too: a real one would start a real agent.
+        (sh / "plugin/bin/strap-ask").unlink()
+        self.log = self.dir / "actions.log"; self.log.touch()
+        for b, at in [(n, fake) for n in ("xdg-open", "wl-copy", "notify-send", "gio", "uwsm-app", "ripdrag", "terminal-delight")] + [
+                ("strap-ask", sh / "plugin/bin"), ("strap-open", sh / "plugin/bin"), ("strap-drag", sh / "plugin/bin")]:
+            (at / b).unlink(missing_ok=True)
+            (at / b).write_text(f'#!/bin/sh\necho "{b} $*" >>"{self.log}"\n'); (at / b).chmod(0o755)
+        (sh / "shell.qml").write_text(SHELL)
+        self.store = self.dir / "strap.json"
+        self.store.write_text(json.dumps({"version": 1, "next": 9, "items": STORE}))
+        env = {k: v for k, v in os.environ.items() if k not in ("WAYLAND_DISPLAY", "DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE")}
+        # A high number of our own: never the desktop's display, and tests run
+        # side by side do not race for the same low one.
+        for _ in range(5):
+            display = random.randint(2000, 30000)
+            x = subprocess.Popen(["Xvfb", f":{display}", "-screen", "0", "1040x660x24"], stderr=subprocess.DEVNULL)
+            self.addCleanup(x.wait); self.addCleanup(x.terminate)
+            end = time.time() + 20
+            while x.poll() is None and time.time() < end and not Path(f"/tmp/.X11-unix/X{display}").exists():
+                time.sleep(0.05)
+            if x.poll() is None:
+                break
+        else:
+            self.fail("no private X display would start")
+        self.env = dict(env, DISPLAY=f":{display}", HOME=str(self.dir), XDG_CACHE_HOME=str(self.dir / "cache"), XDG_RUNTIME_DIR=str(self.dir / "rt"),
+                        STRAP_FILE=str(self.store), QT_QPA_PLATFORM="xcb", PATH=f"{fake}:{env['PATH']}")
+        self.qslog = open(self.dir / "qs.log", "w+"); self.addCleanup(self.qslog.close)
+        q = subprocess.Popen(["quickshell", "-p", str(sh)], env=self.env, stdout=self.qslog, stderr=self.qslog)
+        self.addCleanup(q.wait); self.addCleanup(q.terminate)
+        self.until(lambda: self.state() and self.state()["item"] == "s1", 20)
+        def focused():
+            self.x("search", "--name", "Do Everything Strap", "windowfocus")
+            time.sleep(0.2)
+            return self.state()["focused"]
+        self.until(focused, 20)
+
+    def x(self, *a):
+        return subprocess.run(["xdotool", *a], env=self.env, capture_output=True, text=True)
+
+    def state(self):
+        r = subprocess.run(["quickshell", "ipc", "-p", str(self.dir / "shell"), "call", "probe", "state"],
+                           env=self.env, capture_output=True, text=True)
+        return json.loads(r.stdout) if r.stdout.startswith("{") else None
+
+    def until(self, ok, limit=6):
+        end = time.time() + limit
+        while time.time() < end:
+            if ok():
+                return
+            time.sleep(0.1)
+        self.fail(f"still not so after {limit} s; state {self.state()}\n" + (self.dir / "qs.log").read_text()[-2000:])
+
+    def press(self, *keys):
+        for k in keys:
+            self.x("key", k); time.sleep(0.08)
+        time.sleep(0.15)
+        return self.state()
+
+    def status(self, id):
+        for it in json.loads(self.store.read_text())["items"]:
+            for t in [it, *it["steps"]]:
+                if t["id"] == id:
+                    return t["status"]
+
+    def lit(self, s):
+        return {"inis": s["ini"], "belt": s["item"], "steps": s["step"], "files": s["file"]}[s["at"]]
+
+    def test_left_and_right_move_the_belt_and_stop_at_the_ends(self):
+        self.assertEqual(self.lit(self.press("Right")), "s2")
+        self.assertEqual(self.lit(self.press("Left", "Left")), "s1")
+        self.assertEqual(self.lit(self.press("End", "Right")), "s4")
+        self.assertEqual(self.lit(self.press("3")), "s3")
+
+    def test_left_and_right_in_the_steps_move_the_step_and_shift_moves_the_card(self):
+        # Down lands on the first step still open, not on the ticked one.
+        self.assertEqual(self.lit(self.press("Down")), "s1.2")
+        self.assertEqual([self.lit(self.press("Right")) for _ in range(2)], ["s1.3", "s1.3"])
+        self.assertEqual([self.lit(self.press("Left")) for _ in range(3)], ["s1.2", "s1.1", "s1.1"])
+        self.assertEqual(self.lit(self.press("shift+Right")), "s2")
+
+    def test_down_goes_section_by_section_then_file_by_file_and_up_comes_back(self):
+        self.assertEqual([self.lit(self.press("Down")) for _ in range(4)], ["s1.2", "one", "two", "two"])
+        self.assertEqual([self.lit(self.press("Up")) for _ in range(3)], ["one", "s1.2", "s1"])
+
+    def test_left_and_right_in_the_files_change_the_step_and_stay_in_the_files(self):
+        self.press("Down", "Down", "Down")
+        s = self.press("Right")
+        self.assertEqual((s["at"], s["step"], s["file"]), ("files", "s1.3", "one"))
+        s = self.press("Left")
+        self.assertEqual((s["at"], s["step"]), ("files", "s1.2"))
+        # A card without steps: its files have no row to move along but the belt.
+        self.assertEqual(self.lit(self.press("2", "Down", "Right")), "s3")
+
+    def test_tab_jumps_between_the_sections(self):
+        self.assertEqual([self.lit(self.press("Tab")) for _ in range(3)], ["s1.2", "one", "s1"])
+        self.assertEqual(self.lit(self.press("shift+Tab", "Down")), "two")
+
+    def test_space_works_through_the_steps_then_closes_the_card_and_moves_on(self):
+        s = self.press("space")
+        self.assertEqual((self.lit(s), self.status("s1.2")), ("s1.2", "open"), "the first Space only goes to the open step")
+        self.assertEqual(self.lit(self.press("space")), "s1.3")
+        self.until(lambda: self.status("s1.2") == "done")
+        self.assertEqual(self.lit(self.press("space")), "s1")
+        self.until(lambda: self.status("s1.3") == "done")
+        time.sleep(0.5)
+        self.assertEqual(self.lit(self.press("space")), "s2")
+        self.until(lambda: self.status("s1") == "done")
+
+    def test_undo_gives_your_move_back_and_returns_the_light(self):
+        self.press("2", "space")
+        self.until(lambda: self.status("s2") == "done")
+        s = self.press("u")
+        self.until(lambda: self.status("s2") == "waiting")
+        self.assertEqual(self.lit(s), "s2")
+        self.assertIn("Nothing to undo", self.press("u")["said"])
+
+    def test_n_goes_round_the_cards_that_are_your_move(self):
+        self.assertEqual([self.lit(self.press("n")) for _ in range(3)], ["s2", "s4", "s2"])
+
+    def test_file_keys_act_on_the_lit_file_or_the_main_one(self):
+        self.press("2", "Return", "Down", "c", "3", "Return")
+        self.until(lambda: "wl-copy" in self.log.read_text())
+        self.assertIn("No file", self.state()["said"])
+        log = self.log.read_text()
+        self.assertIn("strap-open /tmp/main", log)
+        self.assertIn("wl-copy /tmp/plain", log)
+        self.assertEqual(log.count("strap-open"), 1)
+
+    def test_shift_c_copies_the_file_and_d_a_plus_start_their_programs(self):
+        self.press("2", "shift+c", "d", "a", "plus")
+        self.until(lambda: self.log.read_text().count("strap-ask") == 2)
+        log = self.log.read_text()
+        for line in ("wl-copy --type text/uri-list file:///tmp/main", "strap-drag /tmp/main", "strap-ask --item s2"):
+            self.assertIn(line, log)
+
+    def test_f1_opens_the_keys_page_which_holds_every_other_key(self):
+        for opener in ("F1", "question"):
+            self.assertTrue(self.press(opener)["help"])
+            s = self.press("space", "Right", "a")
+            self.assertEqual((s["help"], self.lit(s), s["query"]), (True, "s1", " a"))
+            s = self.press("Escape")
+            self.assertEqual((s["help"], s["query"]), (True, ""))
+            s = self.press("Escape")
+            self.assertEqual((s["help"], s["shown"]), (False, True))
+        self.assertFalse(self.press("F1", "F1")["help"])
+        self.assertEqual(self.log.read_text(), "")
+
+    def test_f1_then_typing_filters_the_keys_and_enter_does_the_lit_one(self):
+        s = self.press("F1", "c", "p", "y", "space", "p", "t", "h")
+        self.assertEqual((s["query"], s["top"]), ("cpy pth", "Copy the file's path"))
+        self.assertEqual(self.press("BackSpace", "BackSpace", "BackSpace", "BackSpace")["query"], "cpy")
+        s = self.press("ctrl+BackSpace", "s", "m", "a", "l", "l")
+        self.assertEqual(s["top"], "Smaller")
+        s = self.press("Return")
+        self.assertEqual((s["help"], s["zoom"]), (False, 0.9))
+        s = self.press("F1", "z", "q", "x", "j")
+        self.assertEqual((s["hits"], s["help"]), (0, True))
+        self.assertEqual(self.press("Return")["help"], True)
+        self.assertEqual(self.log.read_text(), "")
+
+    def test_a_held_space_ticks_once(self):
+        self.press("Down")
+        self.x("keydown", "space"); time.sleep(1.5); self.x("keyup", "space"); time.sleep(0.4)
+        self.assertEqual((self.status("s1.2"), self.status("s1.3")), ("done", "open"))
+
+    def order(self):
+        return [it["id"] for it in json.loads(self.store.read_text())["items"]]
+
+    def test_ctrl_arrows_move_the_card_and_u_puts_it_back(self):
+        self.x("key", "--delay", "10", "ctrl+Right", "ctrl+Right")
+        self.until(lambda: self.order() == ["s2", "s3", "s1", "s4"])
+        self.assertEqual(self.lit(self.state()), "s1", "the light goes with the card")
+        self.press("ctrl+Right", "ctrl+Right")
+        self.until(lambda: self.order() == ["s2", "s3", "s4", "s1"])
+        self.press("u", "u", "u")
+        self.until(lambda: self.order() == ["s1", "s2", "s3", "s4"])
+        self.assertEqual(self.state()["trouble"], "")
+
+    def test_ctrl_arrows_in_the_steps_move_the_step(self):
+        self.press("Down", "ctrl+Right")
+        self.until(lambda: [s["id"] for s in json.loads(self.store.read_text())["items"][0]["steps"]] == ["s1.1", "s1.3", "s1.2"])
+        self.assertEqual(self.order(), ["s1", "s2", "s3", "s4"])
+
+    def test_pulling_a_card_with_the_mouse_moves_it_and_a_click_only_opens_it(self):
+        self.x("mousemove", "110", "110", "mousedown", "1")
+        for px in range(130, 600, 30):
+            self.x("mousemove", str(px), "110")
+        self.x("mouseup", "1")
+        self.until(lambda: self.order() == ["s2", "s3", "s1", "s4"])
+        self.x("mousemove", "110", "110", "click", "1"); time.sleep(0.4)
+        self.assertEqual((self.lit(self.state()), self.order()), ("s2", ["s2", "s3", "s1", "s4"]))
+
+    def test_delete_turns_a_card_down_tells_the_agent_and_u_takes_it_back(self):
+        s = self.press("3", "Delete")
+        self.assertEqual(self.lit(s), "s4")
+        self.until(lambda: self.status("s3") == "dropped")
+        heard = lambda: subprocess.run([str(REPO / "bin/strap"), "news", "--all"], env=self.env, capture_output=True, text=True).stdout
+        self.assertIn("s3 Card s3: turned down, not doing this", heard())
+        self.press("u")
+        self.until(lambda: self.status("s3") == "open")
+        self.assertEqual(heard(), "")
+
+    def test_a_turned_down_step_no_longer_holds_the_card_open(self):
+        self.press("Down", "Delete")
+        self.until(lambda: self.status("s1.2") == "dropped")
+        self.press("space")
+        self.until(lambda: self.status("s1.3") == "done")
+        time.sleep(0.5)
+        self.press("space")
+        self.until(lambda: self.status("s1") == "done")
+
+    def initiatives(self):
+        d = json.loads(self.store.read_text())
+        d["initiatives"] = [{"id": f"i{n}", "name": name} for n, name in ((1, "Garden"), (2, "Hiking"), (3, "Running"))]
+        for it, ini in zip(d["items"], ("i1", "i2", None, "i1")):
+            if ini:
+                it["initiative"] = ini
+        self.store.write_text(json.dumps(d))
+        self.until(lambda: self.state()["shows"] and self.press("Up")["at"] == "inis", 12)
+
+    def test_up_from_the_cards_reaches_the_initiatives_and_picking_one_keeps_its_cards(self):
+        self.initiatives()
+        s = self.press("Right")
+        self.assertEqual((self.lit(s), s["shows"]), ("Garden", "s1 s4"))
+        s = self.press("Down", "Right")
+        self.assertEqual((self.lit(s), s["at"]), ("s4", "belt"))
+        # From anywhere, and the light stays in the cards.
+        s = self.press("bracketright")
+        self.assertEqual((s["ini"], self.lit(s)), ("Hiking", "s2"))
+        s = self.press("bracketright", "a", "space", "Delete")
+        self.assertEqual((s["ini"], s["shows"], s["item"]), ("Running", "", ""))
+        self.press("plus")
+        self.until(lambda: "strap-ask --initiative Running" in self.log.read_text())
+        self.assertEqual(self.press("0")["shows"], "s1 s2 s3 s4")
+
+    def test_moving_a_card_inside_an_initiative_passes_the_hidden_ones(self):
+        self.initiatives()
+        self.press("Right", "Down", "ctrl+Right")
+        self.until(lambda: self.order() == ["s2", "s3", "s4", "s1"])
+        self.assertEqual(self.state()["shows"], "s4 s1")
+        self.press("u")
+        self.until(lambda: self.order() == ["s1", "s2", "s3", "s4"])
+
+    def test_ctrl_arrows_move_an_initiative_but_never_past_all(self):
+        self.initiatives()
+        names = lambda: [i["name"] for i in json.loads(self.store.read_text())["initiatives"]]
+        self.press("Right", "ctrl+Right")
+        self.until(lambda: names() == ["Hiking", "Garden", "Running"])
+        s = self.press("ctrl+Left", "ctrl+Left")
+        self.until(lambda: names() == ["Garden", "Hiking", "Running"])
+        self.assertEqual(s["ini"], "Garden")
+
+    def test_slash_finds_a_step_and_enter_goes_to_it_without_opening_anything(self):
+        s = self.press("slash", "s", "t", "e", "p", "space", "s", "1", "period", "3")
+        self.assertEqual((s["find"], s["typed"], s["hit"], self.lit(s)), (True, "step s1.3", "s1.3", "s1"))
+        s = self.press("Return")
+        self.assertEqual((s["find"], s["at"], self.lit(s)), (False, "steps", "s1.3"))
+        self.assertEqual(self.log.read_text(), "")
+
+    def test_enter_lights_the_file_and_ctrl_enter_opens_it_and_stays(self):
+        s = self.press("slash", "t", "w", "o")
+        self.assertEqual(s["hit"], "s1.2#0")
+        s = self.press("ctrl+Return")
+        self.until(lambda: "strap-open /tmp/two" in self.log.read_text())
+        self.assertEqual((s["find"], s["hit"], self.lit(s)), (True, "s1.2#0", "s1"))
+        s = self.press("Return")
+        self.assertEqual((s["find"], s["at"], s["step"], self.lit(s)), (False, "files", "s1.2", "two"))
+        self.assertEqual(self.log.read_text().count("strap-open"), 1)
+
+    def test_ctrl_enter_on_a_card_opens_its_main_file_and_says_so_when_there_is_none(self):
+        self.press("ctrl+f", "c", "a", "r", "d", "space", "s", "2", "ctrl+Return")
+        self.until(lambda: "strap-open /tmp/main" in self.log.read_text())
+        s = self.press("BackSpace", "3", "ctrl+Return")
+        self.assertIn("No document", s["said"])
+        self.assertEqual(self.log.read_text().count("strap-open"), 1)
+
+    def test_the_search_holds_every_other_key_and_escape_closes_only_it(self):
+        s = self.press("slash", "c", "a", "r", "d", "Down", "Down")
+        self.assertEqual((s["found"], s["hit"], self.lit(s)), ("s1 s2 s3 s4", "s3", "s1"))
+        s = self.press("space", "Delete", "Up")
+        self.assertEqual((s["typed"], s["hit"]), ("card ", "s1"))
+        s = self.press("Escape")
+        self.assertEqual((s["find"], s["shown"], self.lit(s), s["said"]), (False, True, "s1", ""))
+        self.assertEqual(self.press("slash", "z", "q", "Return")["found"], "")
+        self.assertEqual([self.status(f"s{n}") for n in range(1, 5)], ["open", "waiting", "open", "waiting"])
+
+    def test_the_search_reaches_past_the_picked_initiative_and_finds_initiatives(self):
+        self.initiatives()
+        self.press("Right")  # Garden: s1 and s4 only
+        s = self.press("slash", "c", "a", "r", "d", "space", "s", "2", "Return")
+        self.assertEqual((s["ini"], self.lit(s)), ("All", "s2"))
+        s = self.press("slash", "h", "k", "n", "g", "Return")
+        self.assertEqual((s["ini"], self.lit(s)), ("Hiking", "s2"))
+
+    def test_a_click_on_a_result_goes_to_it_and_ctrl_click_opens_its_document(self):
+        self.press("slash", "c", "a", "r", "d", "space", "s", "2")
+        self.x("mousemove", "250", "160", "keydown", "ctrl", "click", "1", "keyup", "ctrl")
+        self.until(lambda: "strap-open /tmp/main" in self.log.read_text())
+        self.assertTrue(self.state()["find"])
+        self.x("click", "1"); time.sleep(0.4)
+        s = self.state()
+        self.assertEqual((s["find"], self.lit(s)), (False, "s2"))
+
+    def test_a_card_waiting_for_its_day_is_not_counted_and_n_passes_it(self):
+        d = json.loads(self.store.read_text())
+        d["items"][1]["from"] = "2999-01-01"
+        self.store.write_text(json.dumps(d))
+        self.until(lambda: self.state()["counts"] == "3 open, 1 yours, 1 later", 12)
+        self.assertEqual(self.lit(self.press("1", "n")), "s4")
+
+    def test_super_and_alt_chords_are_left_alone(self):
+        self.assertEqual(self.lit(self.press("super+Right", "alt+Right", "alt+space")), "s1")
+
+    def test_size_keys_and_escape(self):
+        self.assertAlmostEqual(self.press("ctrl+equal", "ctrl+equal")["zoom"], 1.2)
+        self.assertAlmostEqual(self.press("ctrl+minus")["zoom"], 1.1)
+        self.assertAlmostEqual(self.press("ctrl+0")["zoom"], 1.0)
+        self.assertFalse(self.press("Escape")["shown"])
+
+    def tearDown(self):
+        self.qslog.flush()
+        bad = [l for l in (self.dir / "qs.log").read_text().splitlines()
+               if "HYPRLAND" not in l and any(w in l for w in ("TypeError", "ReferenceError", "Binding loop", "is not a", "Cannot"))]
+        self.assertEqual(bad, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
