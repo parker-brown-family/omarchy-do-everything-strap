@@ -326,6 +326,22 @@ class KeysTest(unittest.TestCase):
         self.drag((500, 230))
         self.until(lambda: self.picked() == ["s2", "s1"])
 
+    def test_the_row_holds_still_under_a_drag_when_an_agent_changes_the_list(self):
+        def turn(change):
+            d = json.loads(self.store.read_text()); change(d["items"]); new = self.store.with_suffix(".new"); new.write_text(json.dumps(d)); new.replace(self.store); time.sleep(5)
+        self.assertIn("Card s2", self.drag((330, 110), drop=False)["tag"])
+        turn(lambda items: items.reverse())
+        self.x("mousemove", "332", "112"); time.sleep(0.2)
+        self.assertIn("Card s2", self.state()["tag"])
+        self.x("mouseup", "1")
+        self.until(lambda: self.picked() == ["s2"])
+        self.until(lambda: self.state()["shows"].split()[-1] == "s1")
+        # Closed on the way there: nothing opens, and the strap says why.
+        lit = self.drag((330, 110), drop=False)["tag"].split(" | ")[1]
+        turn(lambda items: next(i for i in items if i["title"] == lit).update(status="done"))
+        self.x("mouseup", "1"); time.sleep(0.4)
+        self.assertEqual((self.state()["said"], self.picked()), (f"Closed while you carried it there: {lit}", ["s2"]))
+
     def test_waiting_over_a_card_opens_it_so_one_drag_reaches_its_step(self):
         self.press("3")
         self.assertEqual(self.drag((110, 110, 1.2), drop=False)["item"], "s1")

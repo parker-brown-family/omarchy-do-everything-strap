@@ -16,10 +16,13 @@ FloatingWindow {
   id: win
 
   property var service: null
-  readonly property var allItems: service ? service.items : []
+  // While the agent button is carried, the list as it was when it was picked up:
+  // an agent that changes a card then must not move the row under the pointer.
+  property var held: null
+  readonly property var allItems: held ? held.items : service ? service.items : []
   // Picking an initiative keeps only its cards on the belt; "" is all of them.
   property string iniId: ""
-  readonly property var initiatives: [{ id: "", name: "All", about: "" }].concat(service ? service.initiatives : [])
+  readonly property var initiatives: [{ id: "", name: "All", about: "" }].concat(held ? held.initiatives : service ? service.initiatives : [])
   readonly property int iniAt: {
     for (var i = 0; i < initiatives.length; i++) if (initiatives[i].id === iniId) return i
     return 0
@@ -179,8 +182,7 @@ FloatingWindow {
   function openIn(x) { return allItems.filter(function(it) { return it.initiative === x.id && !shut(it) }) }
 
   // ---- the agent button, dragged: what it is dropped on is what gets picked up ----
-  // Everything is worked out again from where the pointer is, never kept from an
-  // earlier move: the list can be rebuilt by an agent in the middle of a drag.
+  // The list holds still meanwhile (held), so what is lit is what a drop picks up.
   property bool dragging: false
   property point dragAt
   // What a drop here would pick up: { id, level, x }, or why it would not: { no }.
@@ -188,7 +190,7 @@ FloatingWindow {
   readonly property string dropId: dragging && drop && drop.id ? drop.id : ""
   function dragTo(x, y) {
     dragAt = Qt.point(x, y)
-    if (!dragging) { dragging = true; said = "" }
+    if (!dragging) { held = { items: service.items, initiatives: service.initiatives }; dragging = true; said = "" }
     look()
   }
   function look() {
@@ -200,11 +202,17 @@ FloatingWindow {
     look()
     var d = drop
     dragStop()
+    // It may have been closed while it was being carried to.
+    if (d && d.x && d.level !== "initiative") {
+      var id = d.x.id, card = allItems.filter(function(it) { return it.id === id.split(".")[0] })[0]
+      var now = card && id.indexOf(".") > 0 ? card.steps.filter(function(st) { return st.id === id })[0] : card
+      if (!now || shut(now)) return say("Closed while you carried it there: " + d.x.title)
+    }
     if (!d) return say("Nothing picked up. Drop it on an initiative, a card or a step")
     if (d.no) return say(d.no)
     if (d.level === "initiative") pickupInitiative(d.x); else pickup(d.x)
   }
-  function dragStop() { dragging = false; drop = null; dwell.stop() }
+  function dragStop() { dragging = false; held = null; drop = null; dwell.stop() }
   // Where on the stage the thing with this id is drawn, for what hangs off it.
   function boxOf(id) {
     var step = id.indexOf(".") > 0, top = id === "all" || id[0] === "i"
