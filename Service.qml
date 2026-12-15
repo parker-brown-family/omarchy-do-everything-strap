@@ -82,13 +82,23 @@ Scope {
       var d = JSON.parse(text)
       check(d)
       // The file is already in the order to show: bin/strap arranges it.
-      items = d.items
+      items = d.items.map(withHandoff)
       initiatives = d.initiatives || []
       loadError = ""
     } catch (e) {
       loadError = "The list file is damaged, so this may be out of date (" + e + ")."
     }
     loaded = true
+  }
+
+  // A handoff is read, dragged and found like any other file on the card, unless
+  // the agent attached the same file under a name of its own.
+  function withHandoff(x) {
+    var out = Object.assign({}, x)
+    if (x.steps) out.steps = x.steps.map(withHandoff)
+    if (x.handoff && !x.artifacts.some(function(f) { return f.path === x.handoff }))
+      out.artifacts = x.artifacts.concat([{ label: "Handoff", path: x.handoff, kind: "markdown" }])
+    return out
   }
 
   // What the window reads without asking, so one bad card can't blank the rest.
@@ -101,6 +111,7 @@ Scope {
       })
     }
     function files(x) {
+      if (x.handoff !== undefined && typeof x.handoff !== "string") throw "a card's handoff is not a file"
       all(x.artifacts, ["label"], function(f) { if (typeof (f.path || f.url) !== "string") throw "a file on a card has no address" })
     }
     all(d && d.items, ["id", "title", "status"], function(x) { files(x); all(x.steps, ["id", "title", "status"], files) })
@@ -227,6 +238,9 @@ Scope {
   function ask(itemId, initiative) {
     job([pluginDir + "/bin/strap-ask"].concat(itemId ? ["--item", itemId] : initiative ? ["--initiative", initiative] : []), "", "Couldn't open an agent")
   }
+
+  // An agent in the item's own folder, told the item and its handoff, that starts at once.
+  function pickup(itemId) { job([pluginDir + "/bin/strap-ask", "--pickup", itemId], "", "Couldn't open an agent") }
 
   function toggle() { shown = !shown }
   // For a key: one press always ends with the strap here and listening, or

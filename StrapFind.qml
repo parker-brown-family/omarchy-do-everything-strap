@@ -285,7 +285,7 @@ Rectangle {
                   text: stack.ini ? "<b>" + root.marked(stack.ini.name.toUpperCase()) + "</b>&nbsp;&nbsp; " + root.marked(stack.ini.about || "") : "<b>NO INITIATIVE</b>"
                 }
               }
-              Words { visible: stack.kind === "initiative" && !stack.cards.length; text: "No open cards yet. Enter, then + asks an agent to add one."; color: win.dim; font.pixelSize: 12; Layout.fillWidth: true; wrapMode: Text.Wrap }
+              Words { visible: stack.kind === "initiative" && !stack.cards.length; text: "No open cards yet. Enter, then Shift+A asks an agent to add one."; color: win.dim; font.pixelSize: 12; Layout.fillWidth: true; wrapMode: Text.Wrap }
               Repeater {
                 model: stack.cards.slice(0, 6)
                 delegate: Layer {

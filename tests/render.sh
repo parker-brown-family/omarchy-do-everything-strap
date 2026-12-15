@@ -37,6 +37,8 @@ ShellRoot {
 QML
 export HOME_REAL=$HOME XDG_RUNTIME_DIR=$T/rt STRAP_FILE=$store PATH=$T/fakebin:$PATH
 unset WAYLAND_DISPLAY
+# A private display has no graphics card, whatever driver the session asks for.
+export __GLX_VENDOR_LIBRARY_NAME=mesa
 xvfb-run -a -s "-screen 0 ${W}x${H}x24" bash -c "
   QT_QPA_PLATFORM=xcb quickshell -p '$T/shell' >'$T/qs.log' 2>&1 &
   qs=\$!

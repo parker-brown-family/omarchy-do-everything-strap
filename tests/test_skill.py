@@ -30,6 +30,7 @@ class SkillTest(unittest.TestCase):
             a = strap.parser().parse_args(shlex.split(line)[1:])
             if a.cmd == "add" and not a.parent:
                 self.assertTrue(a.asked or a.needs_them, line)
+                self.assertTrue(a.handoff, line)
 
     def test_every_option_of_add_is_taught(self):
         add = next(x for x in strap.parser()._actions if x.dest == "cmd").choices["add"]

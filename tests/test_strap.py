@@ -5,6 +5,8 @@ from pathlib import Path
 
 STRAP = os.environ.get("STRAP_BIN") or str(Path(__file__).resolve().parent.parent / "bin" / "strap")
 
+HANDOFF = "# Where it stands\n" + "The beds are dug and the seed is bought. " * 8
+
 
 class StrapTest(unittest.TestCase):
     def setUp(self):
@@ -14,8 +16,11 @@ class StrapTest(unittest.TestCase):
     def tearDown(self):
         self.dir.cleanup()
 
-    def run_strap(self, *args, ok=True):
-        r = subprocess.run([STRAP, *args], env=self.env, capture_output=True, text=True)
+    def run_strap(self, *args, ok=True, handoff=HANDOFF):
+        # A card needs a handoff; a test that isn't about that gets one without saying so.
+        if args[0] == "add" and handoff and not {"--parent", "--handoff"} & set(args):
+            args += ("--handoff", "-")
+        r = subprocess.run([STRAP, *args], env=self.env, capture_output=True, text=True, input=handoff or "")
         if ok:
             self.assertEqual(r.returncode, 0, r.stderr)
         return r
@@ -314,6 +319,42 @@ class StrapTest(unittest.TestCase):
             self.run_strap("artifact", item, f"f{i}", "/tmp")
         self.assertIn("40 files", self.run_strap("artifact", item, "one more", "/tmp", ok=False).stderr)
         self.assertEqual(len(self.store()["items"][0]["artifacts"]), 40)
+
+    def test_a_card_needs_a_handoff_worth_reading_and_a_step_uses_its_cards(self):
+        card = ("add", "Plant the beds", "--why", "w", "--done-when", "d", "--asked", "a")
+        self.assertIn("missing --handoff", self.run_strap(*card, ok=False, handoff=None).stderr)
+        self.assertIn("too short", self.run_strap(*card, "--handoff", "-", ok=False, handoff="do it").stderr)
+        self.assertEqual(self.store()["items"] if Path(self.env["STRAP_FILE"]).exists() else [], [])
+        self.run_strap(*card)
+        kept = Path(self.store()["items"][0]["handoff"])
+        self.assertEqual((kept, kept.read_text()), (Path(self.dir.name) / "handoffs/s1.md", HANDOFF.strip() + "\n"))
+        self.assertEqual(kept.stat().st_mode & 0o77, 0)
+        self.run_strap("add", "Water them", "--parent", "s1", "--why", "w", "--done-when", "d")
+        self.assertNotIn("handoff", self.store()["items"][0]["steps"][0])
+        self.assertIn(f"handoff:   {kept}", self.run_strap("show", "s1").stdout)
+        self.run_strap("rm", "s1")
+        self.assertFalse(kept.exists())
+
+    def test_a_handoff_the_project_keeps_is_named_and_never_deleted(self):
+        f = Path(self.dir.name) / "where-it-stands.md"; f.write_text(HANDOFF)
+        card = ("add", "Plant the beds", "--why", "w", "--done-when", "d", "--asked", "a", "--handoff", str(f))
+        self.assertIn("temporary folder", self.run_strap(*card, ok=False).stderr)
+        self.env["TMPDIR"] = "/var/tmp"
+        self.assertIn("no such Markdown file", self.run_strap(*card[:-1], self.dir.name, ok=False).stderr)
+        self.run_strap(*card)
+        self.assertEqual(self.store()["items"][0]["handoff"], str(f.resolve()))
+        self.run_strap("edit", "s1", "--handoff", "-")
+        self.run_strap("edit", "s1", "--handoff", str(f))
+        self.run_strap("rm", "s1")
+        self.assertTrue(f.exists())
+
+    def test_a_list_from_before_handoffs_still_works_and_lint_names_the_gap(self):
+        self.add("Old card")
+        p = Path(self.env["STRAP_FILE"]); d = self.store(); kept = Path(d["items"][0].pop("handoff")); p.write_text(json.dumps(d))
+        self.assertIn("none written yet", self.run_strap("show", "s1").stdout)
+        self.assertIn("s1: has no handoff", self.run_strap("lint", ok=False).stdout)
+        self.run_strap("edit", "s1", "--handoff", "-"); kept.unlink()
+        self.assertIn("is gone", self.run_strap("lint", ok=False).stdout)
 
 
 if __name__ == "__main__":

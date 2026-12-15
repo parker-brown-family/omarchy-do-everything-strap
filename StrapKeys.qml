@@ -41,8 +41,10 @@ QtObject {
     { group: "Do", show: ["C"], says: "Copy the file's path", keys: [Qt.Key_C], shift: false, run: function() { win.withFile("copyPath") } },
     { group: "Do", show: ["Shift", "C"], says: "Copy the file itself, to paste into an app", keys: [Qt.Key_C], shift: true, run: function() { win.withFile("copyFile") } },
     { group: "Do", show: ["D"], says: "Open the small drag window. The drag needs the mouse", keys: [Qt.Key_D], run: function() { win.withFile("drag") } },
-    { group: "Do", show: ["A"], says: "Ask an agent about this card", keys: [Qt.Key_A], run: function() { if (win.item) win.service.ask(win.item.id) } },
-    { group: "Do", show: ["+"], says: "Open an agent to add a card, to the initiative you have picked", keys: [Qt.Key_Plus, Qt.Key_Equal], run: function() { win.askNew() } },
+    { group: "Do", show: ["A"], says: "Pickup: an agent in this card's folder reads its handoff and starts on it. On a step, on that step", keys: [Qt.Key_A], shift: false, run: function() { win.pickupLit() } },
+    { group: "Do", show: ["Shift", "A"], says: "New: an agent to add a card, to the initiative you have picked. + works too", keys: [Qt.Key_A], shift: true, run: function() { win.askNew() } },
+    { keys: [Qt.Key_Plus, Qt.Key_Equal], run: function() { win.askNew() } },
+    { group: "Do", show: ["Q"], says: "Ask: an agent that knows this card and waits for your question", keys: [Qt.Key_Q], run: function() { if (win.item) win.service.ask(win.item.id) } },
 
     { group: "Window", show: ["F1"], says: "This page. Start typing to filter it; Enter does the top row. ? works too", keys: [Qt.Key_F1, Qt.Key_Question], run: function() { win.helpOpen = true } },
     { group: "Window", show: ["Ctrl", "+"], says: "Bigger. Ctrl+wheel works too", ctrl: true, repeat: true, keys: [Qt.Key_Equal, Qt.Key_Plus], run: function() { win.zoomBy(0.1) } },

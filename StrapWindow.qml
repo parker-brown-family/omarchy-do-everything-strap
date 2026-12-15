@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Effects
 import QtQuick.Layouts
+import QtQuick.Shapes
 import Quickshell
 import qs.Commons as Commons
 
@@ -157,6 +158,18 @@ FloatingWindow {
     else { zone = to; reveal() }
   }
   function askNew() { if (service) service.ask("", ini.id ? ini.name : "") }
+  // "Go" for an agent: the open card, or the step the light is on.
+  function pickup(x) {
+    service.pickup(x.id)
+    say("Opening an agent to pick up: " + x.title)
+  }
+  function pickupLit() {
+    if (!item) return
+    if (at === "inis") return say("A picks up a card or a step; ↓ goes to the cards")
+    var x = at === "steps" ? step : item
+    if (shut(x)) return say("Already closed. Space reopens it")
+    pickup(x)
+  }
   function nextYourMove() {
     for (var k = 1; k <= items.length; k++) {
       var i = (current + k) % items.length
@@ -447,7 +460,7 @@ FloatingWindow {
               }
               Pill { visible: Math.abs(win.zoom - 1) > 0.001; label: Math.round(win.zoom * 100) + "%  ·  reset"; onClicked: win.service.setZoom(1) }
               Pill { label: "/  find"; onClicked: win.findOpen = true }
-              Pill { label: "+ agent"; strong: true; onClicked: win.askNew() }
+              Pill { agent: true; label: "new"; onClicked: win.askNew() }
             }
 
             // ---- what you are about: one chip each, and the belt below shows its cards ----
@@ -638,8 +651,8 @@ FloatingWindow {
           Text {
             visible: !win.item
             anchors.centerIn: parent
-              text: win.ini.id === "" ? "Nothing on the strap. Agents put things here; press + to ask one."
-                : "Nothing open for " + win.ini.name + ". Press + and an agent will add it here." + (win.ini.about ? "\n\n" + win.ini.about : "")
+              text: win.ini.id === "" ? "Nothing on the strap. Agents put things here; press Shift+A to ask one."
+                : "Nothing open for " + win.ini.name + ". Press Shift+A and an agent will add it here." + (win.ini.about ? "\n\n" + win.ini.about : "")
               horizontalAlignment: Text.AlignHCenter; width: Math.min(parent.width - 40, 560); wrapMode: Text.Wrap
             textFormat: Text.PlainText; color: win.dim; font.family: win.family; font.pixelSize: 13
           }
@@ -664,7 +677,8 @@ FloatingWindow {
               RowLayout {
                 Layout.fillWidth: true
                 Text { Layout.fillWidth: true; text: win.item ? win.item.title : ""; textFormat: Text.PlainText; color: win.ink; font.family: win.family; font.pixelSize: 20; font.bold: true; wrapMode: Text.Wrap }
-                Pill { label: "ask about this"; onClicked: win.service.ask(win.item.id) }
+                Pill { visible: !!win.item && !win.shut(win.item); agent: true; label: "pickup"; strong: true; onClicked: win.pickup(win.item) }
+                Pill { agent: true; label: "ask"; onClicked: win.service.ask(win.item.id) }
                 Pill { visible: !!win.item && !win.shut(win.item); label: "not doing this"; onClicked: { win.zone = "belt"; win.refuseLit() } }
                 // An item with open steps is not closed by one click: its steps
                 // would vanish from the count while still undone.
@@ -683,6 +697,8 @@ FloatingWindow {
               // Why it is on the list at all: your words, or why no agent can do it.
               Field { visible: !!win.item && !!win.item.asked; label: "YOU SAID"; body: win.item && win.item.asked ? "“" + win.item.asked + "”" : "" }
               Field { visible: !!win.item && !!win.item.needs_them; label: "WHY YOU"; body: win.item && win.item.needs_them ? win.item.needs_them : "" }
+
+              Field { visible: !!win.item && !win.item.handoff && !win.shut(win.item); label: "HANDOFF"; body: "none written yet, so an agent that picks this up starts from the card alone" }
 
               // ---- the steps tray: a thin belt of its own, and the picked step under it ----
               Tray {
@@ -823,8 +839,8 @@ FloatingWindow {
   }
 
   readonly property string footLine: {
-    if (at === "inis") return "←  →  initiative   ·   ↓  its cards   ·   Ctrl ← →  move it   ·   +  an agent to add to " + (ini.id ? ini.name : "the strap")
-    if (!item) return "+  open an agent to add a card   ·   Esc  hide"
+    if (at === "inis") return "←  →  initiative   ·   ↓  its cards   ·   Ctrl ← →  move it   ·   Shift+A  an agent to add to " + (ini.id ? ini.name : "the strap")
+    if (!item) return "Shift+A  open an agent to add a card   ·   Esc  hide"
     var out = ["←  →  " + (at === "belt" || !step ? "card" : "step")]
     if (at === "belt") {
       if (step || files.length) out.push("↓  " + (step ? "steps" : "files"))
@@ -836,6 +852,7 @@ FloatingWindow {
       out.push("↑  ↓  file")
       out.push("C  copy path")
     }
+    if (at !== "files" && !shut(at === "steps" && step ? step : item)) out.push("A  pickup")
     if (fileHere) out.push("Enter  " + (fileHere.url ? "open " : "read ") + fileHere.label)
     return out.join("   ·   ")
   }
@@ -920,20 +937,45 @@ FloatingWindow {
     Text { Layout.fillWidth: true; text: body; textFormat: Text.PlainText; color: loud ? win.bad : win.ink; font.bold: loud; font.family: win.family; font.pixelSize: 14; wrapMode: Text.Wrap; lineHeight: 1.25 }
   }
 
+  // The sign for an agent, on every button that opens one: a prompt's caret
+  // turned up to make an A, with the cursor for its crossbar.
+  component AgentMark: Shape {
+    id: mark
+    property color ink: win.ink
+    property color cursor: win.hot
+    implicitWidth: 13; implicitHeight: 13
+    preferredRendererType: Shape.CurveRenderer
+    ShapePath {
+      strokeColor: mark.ink; strokeWidth: 2; fillColor: "transparent"
+      capStyle: ShapePath.RoundCap; joinStyle: ShapePath.RoundJoin
+      startX: 1.2; startY: 12
+      PathLine { x: 6.5; y: 1.2 }
+      PathLine { x: 11.8; y: 12 }
+    }
+    Rectangle { x: 4.6; y: 8; width: 3.8; height: 4; color: mark.cursor }
+  }
+
   component Pill: Rectangle {
     id: pill
     property string label
+    property bool agent: false
     property bool strong: false
     property bool quiet: false
     signal clicked()
-    implicitWidth: pillText.implicitWidth + 24
+    implicitWidth: pillRow.implicitWidth + 24
     implicitHeight: 28
     radius: 14
     opacity: quiet ? 0.55 : 1
     color: strong ? win.hot : (pillMouse.containsMouse && !quiet ? win.tint(win.ink, 0.14) : win.tint(win.ink, 0.07))
     border.width: 1
     border.color: strong ? win.hot : win.tint(win.ink, 0.22)
-    Text { id: pillText; anchors.centerIn: parent; text: pill.label; textFormat: Text.PlainText; color: pill.strong ? win.bg : win.ink; font.family: win.family; font.pixelSize: 12; font.bold: pill.strong }
+    Row {
+      id: pillRow
+      anchors.centerIn: parent
+      spacing: 7
+      AgentMark { visible: pill.agent; anchors.verticalCenter: parent.verticalCenter; ink: pill.strong ? win.bg : win.ink; cursor: pill.strong ? win.bg : win.hot }
+      Text { anchors.verticalCenter: parent.verticalCenter; text: pill.label; textFormat: Text.PlainText; color: pill.strong ? win.bg : win.ink; font.family: win.family; font.pixelSize: 12; font.bold: pill.strong }
+    }
     MouseArea { id: pillMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: pill.quiet ? Qt.ArrowCursor : Qt.PointingHandCursor; onClicked: pill.clicked() }
   }
 

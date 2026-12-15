@@ -22,7 +22,7 @@ What they typed is raw. Sort it before you write anything.
    - The rest (who, when, why) goes into the card's fields.
 2. **Look first.** `strap ls` and `strap initiatives`. If the card is already there, edit it or add a step, and give it `--asked` with their new words. If its finish line would have to change, it is a different card.
 3. **Work the dates out.** Run `date`. "Next week" is Monday of next week. A day they want to *begin* is `--from`, and the card stays out of their way until then; a day it must be *finished* is `--due`. The day they name is often the event's, not the task's: a trip after Easter is settled before Easter. When it could be either, choose the one that shows the card sooner, because a card too early costs a glance and one too late costs the trip. Look up a feast or a holiday, never recall it; Easter has two dates, western and Orthodox. Say which day you used.
-4. **Make it work cold.** They may open it in three weeks with no memory of this chat. If it is about the work in this conversation, write down where that work stopped, in a file, and attach it.
+4. **Make it work cold.** They may open it in three weeks with no memory of this chat. Every card carries a handoff (below), so an agent that was never here can pick it up.
 5. **Read it back** in a sentence or two: what the card says, the day, and what you are doing yourself. Ask one question only when you can't tell what the thing is. A wrong detail costs them one sentence; a form costs them the idea.
 
 ### "/strap make a todo for picking this marketing work up next week"
@@ -35,7 +35,8 @@ strap add "Pick the marketing push back up" --by claude \
   --from 2026-12-21 --initiative "Day job" --project ~/code/shop \
   --why "Two posts are drafted and nobody has been written to" \
   --done-when "the first post is out and five people have been written to" \
-  --artifact "Where we left off=/abs/path/where-we-left-off.md"
+  --artifact "The two drafts=/abs/path/drafts.html" \
+  --handoff ~/code/shop/handoffs/HANDOFF-2026-12-15-marketing.md
 ```
 
 ### "/strap just got off the phone with a friend, we're planning a climbing trip after Easter, build us a page for it"
@@ -46,7 +47,7 @@ Two things. The page is yours: build it. Agreeing the days is theirs. They want 
 strap add "Settle the climbing trip dates with your friend" --by claude \
   --asked "we're planning a climbing trip after Easter" \
   --due 2027-03-28 --why "You agreed it on the phone on December 14" \
-  --done-when "you have both said yes to the same days"
+  --done-when "you have both said yes to the same days" --handoff -
 strap artifact s25 "Planning page" https://climbing.example.com --primary
 ```
 
@@ -73,10 +74,28 @@ Then say why, and they will see it on the card:
 
 ```bash
 strap add "Sign in to the bank again" --by claude --needs-them "The bank sends the code to your phone" \
-  --why "Two invoices can't be matched until it's done" --done-when "the bank opens signed in" --project ~/code/books
+  --why "Two invoices can't be matched until it's done" --done-when "the bank opens signed in" --project ~/code/books \
+  --handoff ~/code/books/handoffs/HANDOFF-2026-12-15-bank-sign-in.md
 ```
 
-The command refuses a card with neither `--asked` nor `--needs-them`, a near copy of an open card, a fourth unasked card from one folder, and a card too big to read (4,000 characters in one field, 40 files, 60 steps: attach a file or the folder instead). A refusal means the card is probably wrong. `--asked` is a quotation, and they see it under YOU SAID: never put words in it they didn't say.
+The command refuses a card with neither `--asked` nor `--needs-them`, one with no handoff, a near copy of an open card, a fourth unasked card from one folder, and a card too big to read (4,000 characters in one field, 40 files, 60 steps: attach a file or the folder instead). A refusal means the card is probably wrong. `--asked` is a quotation, and they see it under YOU SAID: never put words in it they didn't say.
+
+## The handoff: every card has one
+
+The card has a **pickup** button. It opens an agent in the card's `--project` folder, which reads the handoff and starts. That agent knows nothing you don't write down, so write the handoff for it:
+
+- **Where it stands:** what is true now, and how you know.
+- **What is left:** for an agent, in order. Then the person's own part, which the agent makes ready and leaves.
+- **Where things are:** whole paths, links, the command that shows it working.
+- **What not to do again,** and why.
+
+Put it where the project keeps its handoffs and name the file. When there is no such place, pass `--handoff -` and write the text to standard input; the strap keeps it beside the list. One file can serve several cards from the same work. Say what you don't know. A handoff that only repeats the card is worse than none, because the next agent trusts it.
+
+When the work moves, so does the handoff: edit the file, or `strap edit s1 --handoff -` again. A step uses its card's, unless you give it one.
+
+### You were opened by pickup
+
+Their press is the go for that one task. Read the handoff, check it against the folder, run `strap status s1 doing --by claude`, say where it stands in a few lines, and do the part that is yours. Get their part ready and say what is left for their hands. Before you stop, update the handoff and set `waiting` or `done`.
 
 ## The rest of a card
 

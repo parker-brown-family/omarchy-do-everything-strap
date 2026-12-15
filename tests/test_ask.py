@@ -1,8 +1,9 @@
 """bin/strap-ask: opens an agent without touching files that are not the strap's."""
-import json, os, subprocess, tempfile, unittest
+import json, os, shlex, subprocess, tempfile, unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
+HANDOFF = "# Where it stands\n" + "The beds are dug and the seed is bought. " * 8
 
 
 class AskTest(unittest.TestCase):
@@ -18,8 +19,8 @@ class AskTest(unittest.TestCase):
                         STRAP_FILE=str(self.home / "strap.json"), PATH=f"{self.home}/bin:{os.environ['PATH']}")
         self.env.pop("STRAP_AGENT", None)
 
-    def run_(self, prog, *args):
-        r = subprocess.run([REPO / "bin" / prog, *args], env=self.env, cwd=self.home, capture_output=True, text=True)
+    def run_(self, prog, *args, stdin=""):
+        r = subprocess.run([REPO / "bin" / prog, *args], env=self.env, cwd=self.home, capture_output=True, text=True, input=stdin)
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout.strip()
 
@@ -42,7 +43,7 @@ class AskTest(unittest.TestCase):
             self.assertEqual((self.desk / name).read_text(), "mine")
 
     def test_asking_about_a_card_with_no_folder_opens_in_a_desk_that_exists(self):
-        item = self.run_("strap", "add", "T", "--by", "t", "--why", "w", "--done-when", "d", "--asked", "a")
+        item = self.run_("strap", "add", "T", "--by", "t", "--why", "w", "--done-when", "d", "--asked", "a", "--handoff", "-", stdin=HANDOFF)
         self.run_("strap-ask", "--item", item)
         self.assertTrue(self.desk.is_dir())
         self.assertIn(f"--dir={self.desk}", self.log.read_text())
@@ -56,6 +57,41 @@ class AskTest(unittest.TestCase):
         self.assertNotIn(old, self.notes())
         self.assertEqual((len(texts), sum("The band" in t for t in texts)), (2, 1))
         self.assertTrue(all(p.stat().st_mode & 0o77 == 0 for p in self.notes()))
+
+    def card(self, title, *more):
+        return self.run_("strap", "add", title, "--by", "t", "--why", "w", "--done-when", "d", "--asked", "a", "--handoff", "-", *more, stdin=HANDOFF)
+
+    def test_pickup_starts_in_the_cards_folder_with_its_handoff(self):
+        folder = self.home / "my garden"; folder.mkdir()
+        item = self.card("Plant Sam's beds; $(touch pwned)", "--project", str(folder))
+        self.run_("strap-ask", "--pickup", item)
+        opened, note = self.log.read_text(), self.notes()[0].read_text()
+        self.assertIn(f"--dir={folder}\n", opened)
+        self.assertIn(str(self.home / "handoffs/s1.md"), note)
+        # What the terminal runs is one command whose last word is the whole first turn.
+        words = shlex.split(subprocess.run(["bash", "-c", 'printf "%q " ' + opened.rstrip("\n").split("\n")[-1]], capture_output=True, text=True, cwd=self.home).stdout)
+        self.assertEqual(words[-1], "Pick up s1 from my Do Everything Strap: Plant Sam's beds; $(touch pwned)")
+        self.assertFalse((self.home / "pwned").exists())
+
+    def test_picking_up_a_step_uses_its_cards_folder_and_handoff(self):
+        folder = self.home / "garden"; folder.mkdir()
+        item = self.card("Plant the beds", "--project", str(folder))
+        self.run_("strap", "add", "Water them", "--parent", item, "--by", "t", "--why", "w", "--done-when", "d")
+        self.run_("strap-ask", "--pickup", item + ".1")
+        note = self.notes()[0].read_text()
+        self.assertIn(f"--dir={folder}\n", self.log.read_text())
+        for said in ("handoffs/s1.md", "Plant the beds", "Water them"):
+            self.assertIn(said, note)
+
+    def test_pickup_says_so_when_the_folder_or_the_handoff_is_gone(self):
+        folder = self.home / "garden"; folder.mkdir()
+        item = self.card("Plant the beds", "--project", str(folder))
+        folder.rmdir(); (self.home / "handoffs/s1.md").unlink()
+        self.run_("strap-ask", "--pickup", item)
+        note = self.notes()[0].read_text()
+        self.assertIn(f"--dir={self.desk}\n", self.log.read_text())
+        self.assertIn(f"The card's folder, {folder}, is gone", note)
+        self.assertIn("No handoff is there to read", note)
 
 
 if __name__ == "__main__":

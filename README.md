@@ -8,7 +8,7 @@ It is an [Omarchy](https://omarchy.org) shell plugin. Agents put cards on it, ea
 
 ## Install
 
-Needs Omarchy 4 and Python 3, which it already has. Everything else is optional: Claude Code for the two buttons that open an agent, and [ripdrag](https://github.com/nik012003/ripdrag) for dragging a file out.
+Needs Omarchy 4 and Python 3, which it already has. Everything else is optional: Claude Code for the buttons that open an agent, and [ripdrag](https://github.com/nik012003/ripdrag) for dragging a file out.
 
 ```bash
 omarchy plugin add https://github.com/parker-brown-family/omarchy-do-everything-strap --enable
@@ -38,6 +38,7 @@ Above the cards are your **initiatives**: what you are about. A project is a fol
 
 A list that agents can write to fills up. So `strap add` turns a card away when:
 
+- it has no handoff: a Markdown file saying where the work stands, for an agent that was never there;
 - it has no reason to be there. Every card quotes you asking for it, or says why no agent can do it, and you see which;
 - it is nearly a copy of one already open;
 - three cards you never asked for already wait from the same folder.
@@ -56,7 +57,9 @@ The whole strap runs without a mouse. **F1** lists every key, and typing there f
 | Delete | not doing this |
 | Ctrl ← → | move the lit card, step or initiative. A mouse can pull cards too |
 | Enter | read the lit file, or the main file of what is lit |
-| A, + | open an agent about this card, or to add one |
+| A | **pickup**: an agent opens in the card's project folder, reads its handoff and starts |
+| Shift+A, + | **new**: an agent to add a card |
+| Q | **ask**: an agent that knows this card and waits for your question |
 
 ![Search, with the result drawn inside its step, its card and its initiative](docs/img/find.png)
 
@@ -75,21 +78,21 @@ A file opens floating over the strap instead of taking a tile. HTML gets a brows
 `skill/SKILL.md` is what they are told, and `strap --help` lists the commands. The list is one JSON file, `~/.local/state/strap/strap.json`, written only by `strap`.
 
 ```bash
-strap add "Pick a price" --by claude --needs-them "It's your money" --why "The page is ready to go live" --done-when "a price is on the page"
+strap add "Pick a price" --by claude --needs-them "It's your money" --why "The page is ready to go live" --done-when "a price is on the page" --handoff handoffs/pricing.md
 strap news                     # what was ticked or turned down, for this folder
 strap take s1 --by claude      # one agent picks an answer up; a second is refused
 strap lint                     # dead files, dates that are only in the words
 ```
 
-**+** and **A** start `claude`, in [Terminal Delight](https://github.com/parker-brown-family/terminal-delight) when it is running on workspace 1 (`STRAP_WORKSPACE` names another) and in your terminal when it isn't. They pass the card with a Claude Code option, so other agents won't work there yet. `/strap` itself works in any agent that reads skills.
+Every button that opens an agent wears the same sign, an A with a cursor for its crossbar. They start `claude`, in [Terminal Delight](https://github.com/parker-brown-family/terminal-delight) when it is running on workspace 1 (`STRAP_WORKSPACE` names another) and in your terminal when it isn't. They pass the card with a Claude Code option, so other agents won't work there yet. **Pickup** is the only one that starts work before you type: your press is its go, for that card and nothing wider. `/strap` itself works in any agent that reads skills.
 
 ## What it touches
 
 The plugin makes no network requests of its own. It runs as you, like every Omarchy plugin, and writes:
 
-- `~/.local/state/strap/`: your list, the window's zoom, and the folder where **+** opens an agent;
+- `~/.local/state/strap/`: your list, the window's zoom, handoffs an agent had nowhere else to keep, and the folder where **new** opens an agent;
 - `~/.local/share/applications/brownfamilysports.strap.desktop`: so Super+Space finds it;
-- one note for each agent you open with **A**, or with **+** while an initiative is picked, in your session's runtime folder. Notes older than a day are cleared when the next is written.
+- one note for each agent you open on a card, or with **new** while an initiative is picked, in your session's runtime folder. Notes older than a day are cleared when the next is written.
 
 Setup links the command and the skill into `~/.local/bin` and your agents' skill folders, and writes your answers to `~/.config/strap/`. The key and the hook are added only if you say yes.
 

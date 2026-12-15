@@ -87,7 +87,7 @@ class KeysTest(unittest.TestCase):
         else:
             self.fail("no private X display would start")
         self.env = dict(env, DISPLAY=f":{display}", HOME=str(self.dir), XDG_CACHE_HOME=str(self.dir / "cache"), XDG_RUNTIME_DIR=str(self.dir / "rt"),
-                        STRAP_FILE=str(self.store), QT_QPA_PLATFORM="xcb", PATH=f"{fake}:{env['PATH']}")
+                        STRAP_FILE=str(self.store), QT_QPA_PLATFORM="xcb", __GLX_VENDOR_LIBRARY_NAME="mesa", PATH=f"{fake}:{env['PATH']}")
         self.qslog = open(self.dir / "qs.log", "w+"); self.addCleanup(self.qslog.close)
         q = subprocess.Popen(["quickshell", "-p", str(sh)], env=self.env, stdout=self.qslog, stderr=self.qslog)
         self.addCleanup(q.wait); self.addCleanup(q.terminate)
@@ -217,11 +217,29 @@ class KeysTest(unittest.TestCase):
         self.assertEqual(log.count("strap-open"), 1)
 
     def test_shift_c_copies_the_file_and_d_a_plus_start_their_programs(self):
-        self.press("2", "shift+c", "d", "a", "plus")
-        self.until(lambda: self.log.read_text().count("strap-ask") == 2)
+        self.press("2", "shift+c", "d", "a", "q", "plus", "shift+a")
+        self.until(lambda: self.log.read_text().count("strap-ask") == 4)
         log = self.log.read_text()
-        for line in ("wl-copy --type text/uri-list file:///tmp/main", "strap-drag /tmp/main", "strap-ask --item s2"):
+        for line in ("wl-copy --type text/uri-list file:///tmp/main", "strap-drag /tmp/main", "strap-ask --item s2", "strap-ask --pickup s2"):
             self.assertIn(line, log)
+        self.assertEqual(log.count("strap-ask \n"), 2)
+
+    def test_a_picks_up_the_lit_step_and_never_a_closed_one(self):
+        s = self.press("Down", "a")
+        self.assertEqual((s["at"], s["step"], s["said"]), ("steps", "s1.2", "Opening an agent to pick up: Step s1.2"))
+        self.until(lambda: "strap-ask --pickup s1.2\n" in self.log.read_text())
+        self.assertIn("Already closed", self.press("Left", "a")["said"])
+        self.assertEqual(self.log.read_text().count("--pickup"), 1)
+
+    def test_the_handoff_is_a_file_like_any_other_and_shown_once(self):
+        cards = [dict(card("s1"), handoff="/srv/garden/HANDOFF.md"),
+                 dict(card("s2", artifacts=[art("Where it stands", path="/srv/garden/HANDOFF.md")]), handoff="/srv/garden/HANDOFF.md")]
+        self.store.write_text(json.dumps({"version": 1, "next": 9, "items": cards}))
+        self.until(lambda: self.state()["file"] == "Handoff")
+        self.press("Return")
+        self.until(lambda: "strap-open /srv/garden/HANDOFF.md" in self.log.read_text())
+        self.assertEqual(self.press("2")["file"], "Where it stands")
+        self.assertEqual(self.press("Down", "Down")["file"], "Where it stands")
 
     def test_f1_opens_the_keys_page_which_holds_every_other_key(self):
         for opener in ("F1", "question"):

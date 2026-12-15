@@ -7,12 +7,17 @@ only watches the file, never reads half a write.
 
   strap add TITLE --by NAME --why TEXT --done-when TEXT
             --asked "THEIR WORDS" | --needs-them "WHY NO AGENT CAN DO IT"
+            --handoff FILE.md | --handoff -
             [--from YYYY-MM-DD] [--separate] [--parent ID] [--project DIR] [--pane TEXT] [--artifact LABEL=PATH_OR_URL]...
             [--initiative NAME] [--due YYYY-MM-DD[THH:MM]] [--expects WHO] [--priority 1-3] [--difficulty 1-3]
-            A card needs one of --asked and --needs-them; a step does not. --from keeps
+            A card needs one of --asked and --needs-them, and a handoff: what an agent
+            that was not here reads before it picks the card up. Name a Markdown file, or
+            pass - and write it to standard input, and the strap keeps it beside the list.
+            A step needs none of these; it uses its card's handoff. --from keeps
             a card out of the way until that day. --separate says a card with nearly
             the same title really is another one.
-  strap edit ID [--title T] [--why T] [--done-when T] [--project DIR] and any option of add
+  strap edit ID [--title T] [--why T] [--done-when T] [--project DIR] [--handoff FILE.md|-]
+            and any option of add; --project none takes the folder off
   strap artifact ID LABEL PATH_OR_URL [--primary]
   strap status ID open|doing|waiting|done [--by NAME]
   strap done ID [--by NAME] [--with-steps]   shorthand for status ID done; an item
@@ -127,6 +132,8 @@ def wrong_with(data) -> str | None:
                 return f"{x['id']} has the status {x['status']!r}"
             if "place" in x and (not isinstance(x["place"], int) or x["place"] < 0):
                 return f"{x['id']} has no proper place"
+            if "handoff" in x and not isinstance(x["handoff"], str):
+                return f"{x['id']} has a damaged handoff"
             arts = x.get("artifacts")
             if not isinstance(arts, list) or any(not isinstance(f, dict) or not isinstance(f.get("label"), str)
                                                  or not isinstance(f.get("path", f.get("url")), str) for f in arts):
@@ -411,6 +418,46 @@ def need(text: str | None, what: str, example: str) -> str:
     return text.strip()
 
 
+# Shorter than this and it only says the card again.
+LEAST_HANDOFF = 200
+HANDOFF_HELP = ("Write what an agent that was not here needs to pick this up: where it stands, what is left, which part is the person's, "
+                "and where the files are. Pass --handoff FILE.md, or --handoff - with the text on standard input")
+
+
+def own_handoff(item_id: str) -> Path:
+    """Where the strap keeps a handoff that was written to standard input."""
+    return store_path().parent / "handoffs" / f"{item_id}.md"
+
+
+def set_handoff(it: dict, a) -> list[str]:
+    """What an agent picking this up reads first. The file is named, not copied, so it can be kept up to date."""
+    if a.handoff is None:
+        return []
+    if a.handoff == "-":
+        text, p = a.handoff_text, own_handoff(it["id"])
+    else:
+        p = Path(a.handoff).expanduser().resolve()
+        if p.suffix.lower() != ".md" or not p.is_file():
+            raise StrapError(f"--handoff {p}: there is no such Markdown file. {HANDOFF_HELP}")
+        # A scratch file is gone after a restart, and the card outlives it.
+        if Path(tempfile.gettempdir()).resolve() in p.parents:
+            raise StrapError(f"--handoff {p}: a temporary folder is emptied; pass --handoff - < {p} and the strap keeps it")
+        try:
+            text = p.read_text()
+        except UnicodeDecodeError:
+            raise StrapError(f"--handoff {p}: it is not text") from None
+    if len(text.strip()) < LEAST_HANDOFF:
+        raise StrapError(f"the handoff is {len(text.strip())} characters, too short to pick anything up from. {HANDOFF_HELP}")
+    if a.handoff == "-":
+        p.parent.mkdir(mode=0o700, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=".handoff.")
+        with os.fdopen(fd, "w") as f:
+            f.write(text.strip() + "\n")
+        os.replace(tmp, p)
+    it["handoff"] = str(p)
+    return ["handoff"]
+
+
 # Priority and difficulty: 1 to 3 each, or absent. Absent means nobody rated
 # it, and the strap says "not rated"; it is never read as a middling score.
 PRIORITY = {"1": 1, "2": 2, "3": 3, "p1": 1, "p2": 2, "p3": 3, "high": 1, "medium": 2, "low": 3}
@@ -482,12 +529,16 @@ def cmd_add(a, st: Store):
         if len(parent.get("steps", [])) >= MOST_STEPS:
             raise StrapError(f"{a.parent} has {MOST_STEPS} steps, which is the most; make another card")
         item["id"] = f"{parent['id']}.{parent.get('next', 1)}"
+        set_handoff(item, a)
         parent["next"] = parent.get("next", 1) + 1
         parent["updated"] = now()
         parent.setdefault("steps", []).append(item)
     else:
         belongs(item, a, st)
+        if a.handoff is None:
+            raise StrapError(f"missing --handoff. {HANDOFF_HELP}")
         item["id"] = f"s{st.data['next']}"
+        set_handoff(item, a)
         st.data["next"] += 1
         st.data["items"].append(item)
     st.save()
@@ -502,11 +553,14 @@ def cmd_edit(a, st: Store):
             it[key] = need(val, f"--{key.replace('_', '-')}", f"An item needs {example}; it cannot be blanked.")
             changed.append(key)
     if a.project is not None:
-        it["project"] = str(Path(a.project).expanduser().resolve())
+        if a.project.strip().lower() in UNRATE:
+            it.pop("project", None)
+        else:
+            it["project"] = str(Path(a.project).expanduser().resolve())
         changed.append("project")
-    changed += set_ratings(it, a) + set_when_and_who(it, a) + set_initiative(it, a, st) + set_reason(it, a)
+    changed += set_handoff(it, a) + set_ratings(it, a) + set_when_and_who(it, a) + set_initiative(it, a, st) + set_reason(it, a)
     if not changed:
-        raise StrapError("nothing to change; pass --title, --why, --done-when, --project, --initiative, --from, --due, --expects, --asked, --needs-them, --priority or --difficulty")
+        raise StrapError("nothing to change; pass --title, --why, --done-when, --project, --handoff, --initiative, --from, --due, --expects, --asked, --needs-them, --priority or --difficulty")
     it["updated"] = now()
     st.save()
     print(f"{a.id}: {', '.join(changed)}")
@@ -639,6 +693,8 @@ def cmd_show(a, st: Store):
         print(f"  from:      {it['from']}")
     print(f"  due:       {it.get('due') or 'not given'}\n  expects:   {it.get('expects') or 'not given'}\n  added:     {it['created'][:10]}")
     print(f"  why:       {it['why']}\n  done when: {it['done_when']}")
+    if it.get("handoff") or "." not in it["id"]:
+        print(f"  handoff:   {it.get('handoff') or 'none written yet'}")
     for x in it["artifacts"]:
         print(f"  file:      {x['label']} -> {x.get('path') or x.get('url')}")
     for s in it.get("steps", []):
@@ -660,6 +716,10 @@ def cmd_lint(a, st: Store):
             for x in it["artifacts"]:
                 if "path" in x and not Path(x["path"]).exists():
                     problems.append(f"{it['id']}: artifact {x['label']!r} points at {x['path']}, which is gone")
+            if it.get("handoff") and not Path(it["handoff"]).is_file():
+                problems.append(f"{it['id']}: its handoff {it['handoff']} is gone; write it again with `strap edit {it['id']} --handoff`")
+            if not it.get("handoff") and "." not in it["id"] and it["status"] not in CLOSED:
+                problems.append(f"{it['id']}: has no handoff, so an agent picking it up starts from the card alone; add one with `strap edit {it['id']} --handoff`")
             if it["status"] == "done" and any(s["status"] not in CLOSED for s in it.get("steps", [])):
                 problems.append(f"{it['id']}: done, but some of its steps are still open")
             if it["status"] == "waiting" and not it["artifacts"] and not it.get("steps"):
@@ -686,12 +746,12 @@ def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="strap", description=__doc__.split("\n")[0])
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("add"); s.add_argument("title"); s.add_argument("--by"); s.add_argument("--why")
-    s.add_argument("--done-when", dest="done_when"); s.add_argument("--parent"); s.add_argument("--project")
+    s.add_argument("--done-when", dest="done_when"); s.add_argument("--parent"); s.add_argument("--project"); s.add_argument("--handoff")
     s.add_argument("--pane"); s.add_argument("--artifact", action="append"); s.add_argument("--separate", action="store_true")
     s.add_argument("--asked"); s.add_argument("--needs-them", dest="needs_them"); s.add_argument("--from", dest="from_")
     s.add_argument("--priority"); s.add_argument("--difficulty"); s.add_argument("--due"); s.add_argument("--expects"); s.add_argument("--initiative")
     s = sub.add_parser("edit"); s.add_argument("id"); s.add_argument("--title"); s.add_argument("--why")
-    s.add_argument("--done-when", dest="done_when"); s.add_argument("--project")
+    s.add_argument("--done-when", dest="done_when"); s.add_argument("--project"); s.add_argument("--handoff")
     s.add_argument("--asked"); s.add_argument("--needs-them", dest="needs_them"); s.add_argument("--from", dest="from_")
     s.add_argument("--priority"); s.add_argument("--difficulty"); s.add_argument("--due"); s.add_argument("--expects"); s.add_argument("--initiative")
     s = sub.add_parser("artifact"); s.add_argument("id"); s.add_argument("label"); s.add_argument("target")
@@ -722,6 +782,11 @@ def main(argv=None) -> int:
         return 0
     writes = a.cmd in ("add", "edit", "artifact", "status", "done", "rm", "take", "move", "unpin", "arrange", "initiative")
     try:
+        if getattr(a, "handoff", None) == "-":
+            # Read before the list is locked, so a slow writer holds nobody up.
+            if sys.stdin.isatty():
+                raise StrapError(f"--handoff - reads the text from standard input, and nothing is piped in. {HANDOFF_HELP}")
+            a.handoff_text = sys.stdin.read()
         with Store(store_path(), write=writes) as st:
             if a.cmd == "add":
                 cmd_add(a, st)
@@ -734,7 +799,10 @@ def main(argv=None) -> int:
             elif a.cmd == "done":
                 set_status(st, a.id, "done", a.by, a.with_steps)
             elif a.cmd == "rm":
+                kept = [own_handoff(x["id"]) for x in [st.find(a.id), *st.find(a.id).get("steps", [])]]
                 st.remove(a.id); st.save(); print(f"removed {a.id}")
+                for p in kept:
+                    p.unlink(missing_ok=True)
             elif a.cmd == "news":
                 cmd_news(a, st)
             elif a.cmd == "take":
