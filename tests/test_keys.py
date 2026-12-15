@@ -185,9 +185,21 @@ class KeysTest(unittest.TestCase):
         self.press("3", "Return", "space", "u")
         self.until(lambda: self.log.read_text().count("wrote status s3") == 2)
         self.assertEqual(self.status("s3"), "open")
+        # And a key pressed before the file has caught up acts on what the screen shows.
+        self.press("3", "Return", "space", "3", "Return", "space")
+        self.until(lambda: self.log.read_text().count("wrote status s3") == 4)
+        self.assertEqual(self.status("s3"), "open")
+
+    def test_a_tick_the_command_refuses_goes_back_to_open(self):
+        real = self.dir / "shell/plugin/bin/strap"; kept = real.with_name("strap-real"); real.rename(kept)
+        real.write_text(f'#!/bin/sh\n[ "$1" = status ] && {{ echo "strap: no" >&2; exit 2; }}\nexec "{kept}" "$@"\n'); real.chmod(0o755)
+        self.press("3", "Return", "space")
+        self.until(lambda: "Couldn't mark s3 done" in self.state()["trouble"])
+        self.until(lambda: self.state()["counts"].startswith("4 open"))
 
     def test_a_list_with_a_broken_card_keeps_the_last_good_one_on_screen(self):
-        for bad in ("{}", '{"version": 1, "next": 2, "items": [null]}'):
+        for bad in ("{}", '{"version": 1, "next": 2, "items": [null]}',
+                    json.dumps({"version": 1, "next": 9, "items": [card("s7", artifacts=[{"label": "No target"}])]})):
             self.store.write_text(bad)
             time.sleep(5)
             self.assertEqual(self.state()["item"], "s1")

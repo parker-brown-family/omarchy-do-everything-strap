@@ -119,7 +119,7 @@ def wrong_with(data) -> str | None:
     if bad:
         return bad
     for card in data["items"]:
-        bad = group(card.get("steps", []), re.escape(card["id"]) + r"\.", card.get("next", 1), "step", words)
+        bad = group(card.get("steps"), re.escape(card["id"]) + r"\.", card.get("next", 1), "step", words)
         if bad:
             return f"{card['id']}: {bad}"
         for x in [card, *card.get("steps", [])]:

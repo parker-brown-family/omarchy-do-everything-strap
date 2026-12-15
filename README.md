@@ -100,10 +100,12 @@ omarchy plugin remove brownfamilysports.strap
 rm ~/.local/share/applications/brownfamilysports.strap.desktop
 ```
 
-If your agent set the strap up, undo that too. These are links into the plugin, one for each agent you use, and this removes nothing that isn't a link:
+If your agent set the strap up, undo that too. These are links into the plugin, one for each agent you use, and this removes only those:
 
 ```bash
-for l in ~/.local/bin/strap ~/.claude/skills/strap ~/.codex/skills/strap ~/.agents/skills/strap; do [ -L "$l" ] && rm "$l"; done
+for l in ~/.local/bin/strap ~/.claude/skills/strap ~/.codex/skills/strap ~/.agents/skills/strap; do
+  case $(readlink "$l") in */brownfamilysports.strap/*) rm "$l" ;; esac
+done
 ```
 
 Then take the `Do Everything Strap` line out of `~/.config/hypr/bindings.lua`, and the `strap news` hook out of `~/.claude/settings.json`, if you said yes to them.

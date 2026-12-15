@@ -100,7 +100,9 @@ Scope {
         if (then) then(x)
       })
     }
-    function files(x) { all(x.artifacts, ["label"]) }
+    function files(x) {
+      all(x.artifacts, ["label"], function(f) { if (typeof (f.path || f.url) !== "string") throw "a file on a card has no address" })
+    }
     all(d && d.items, ["id", "title", "status"], function(x) { files(x); all(x.steps, ["id", "title", "status"], files) })
     all(d.initiatives || [], ["id", "name"])
   }
@@ -159,9 +161,17 @@ Scope {
 
   // Everything the window changes is written one after another, in the order it
   // was asked for: an undo never overtakes the tick it undoes, and holding a
-  // move key never lands the moves out of order. A move shows at once, so until
-  // the last is written the screen is ahead of the file, and parse() leaves it.
-  function setStatus(id, status) { queueMove(id, ["status", id, status, "--by", "person"]) }
+  // move key never lands the moves out of order. It shows at once, so the next key
+  // acts on what is there now; until the last is written the screen is ahead of
+  // the file, and parse() leaves it. Then the file is read again, so a change
+  // that was refused goes back.
+  function setStatus(id, status) { queueMove(id, ["status", id, status, "--by", "person"]); items = marked(items, id, status) }
+  function marked(list, id, status) {
+    return list.map(function(x) {
+      return x.id === id ? Object.assign({}, x, { status: status })
+        : id.indexOf(x.id + ".") === 0 ? Object.assign({}, x, { steps: marked(x.steps, id, status) }) : x
+    })
+  }
   property var moves: []
   function move(id, place) { queueMove(id, ["move", id, String(place)]); items = moved(items, id, place - 1) }
   function moveInitiative(id, place) {

@@ -294,9 +294,10 @@ class StrapTest(unittest.TestCase):
         def null(d): d["items"][0] = None
         def step_counter(d): d["items"][0]["next"] = 1
         def no_files(d): del d["items"][0]["artifacts"]
+        def no_steps(d): del d["items"][1]["steps"]
         def newer(d): d["version"] = 2
         def bare(d): del d["next"]
-        for harm in (low, twins, null, step_counter, no_files, newer, bare):
+        for harm in (low, twins, null, step_counter, no_files, no_steps, newer, bare):
             d = json.loads(json.dumps(good)); harm(d)
             text = json.dumps(d); Path(self.env["STRAP_FILE"]).write_text(text)
             for args in (("add", "C", "--why", "w", "--done-when", "d", "--asked", "a"), ("initiative", "Garden"), ("arrange",)):
