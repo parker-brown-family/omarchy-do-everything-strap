@@ -3,7 +3,7 @@
 Nothing reaches the desktop this runs from: Xvfb holds the window, and every
 program the window can start is a stand-in that writes to a log.
 """
-import json, os, random, shutil, subprocess, tempfile, time, unittest
+import json, os, random, shutil, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -336,6 +336,35 @@ class KeysTest(unittest.TestCase):
         self.x("mousemove", *map(str, hits["Step s1.3"])); time.sleep(0.1)
         self.x("mouseup", "1")
         self.until(lambda: self.picked() == ["s1.3"])
+
+    def cursor(self):
+        """How many pixels of the pointer show, and which pointer it is."""
+        code = """
+import ctypes as C
+x, f = C.CDLL("libX11.so.6"), C.CDLL("libXfixes.so.3")
+class I(C.Structure): _fields_ = [(n, C.c_short) for n in "xy"] + [(n, C.c_ushort) for n in "whab"] + [("s", C.c_ulong), ("p", C.POINTER(C.c_ulong))]
+x.XOpenDisplay.restype = C.c_void_p
+f.XFixesGetCursorImage.argtypes, f.XFixesGetCursorImage.restype = [C.c_void_p], C.POINTER(I)
+i = f.XFixesGetCursorImage(x.XOpenDisplay(None)).contents
+v = [i.p[k] & 0xffffffff for k in range(i.w * i.h)]
+print(sum(1 for q in v if q >> 24), hash(tuple(v)))"""
+        shown, which = subprocess.run([sys.executable, "-c", code], env=self.env, capture_output=True, text=True, check=True).stdout.split()
+        return int(shown), which
+
+    def test_the_letters_are_the_pointer_while_they_are_dragged(self):
+        self.x("mousemove", "500", "400"); time.sleep(0.4)
+        arrow = self.cursor()
+        self.x("mousemove", "990", "28"); time.sleep(0.4)
+        hand = self.cursor()
+        self.assertGreater(arrow[0], 0)
+        self.assertGreater(hand[0], 0)
+        # A wheel area over the whole window once kept the arrow on every button.
+        self.assertNotEqual(arrow[1], hand[1])
+        self.drag((330, 110), drop=False)
+        self.assertEqual(self.cursor()[0], 0)
+        self.press("Escape")
+        self.x("mouseup", "1", "mousemove", "500", "400"); time.sleep(0.4)
+        self.assertEqual(self.cursor(), arrow)
 
     def test_a_drag_held_at_the_end_of_the_belt_runs_it_on_to_the_last_card(self):
         self.store.write_text(json.dumps({"version": 1, "next": 99, "items": [card(f"s{n}") for n in range(1, 13)]}))

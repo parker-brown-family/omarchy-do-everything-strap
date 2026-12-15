@@ -44,9 +44,9 @@ Or drag it onto something. The agent opens in the right folder, reads the right 
 | a card, or anywhere in the open card | that card, its folder and its handoff |
 | an initiative | every open card in it with its handoff, in the folder most of them share. It starts on the first it can move, and asks before the next |
 
-![The agent button held over a step, which is lit, with a tag naming the folder and the handoff](docs/img/pickup.png)
+![The letters AG held over a step, which is lit, and a thread of light from its corner to a note naming the folder and the handoff](docs/img/pickup.png)
 
-A tag beside the pointer says what it will pick up, where it opens and what it reads, before you let go. Wait over an initiative to see its cards, or over a card to see its steps. **Esc** puts the button back.
+The letters come off the button and become your pointer. Over something you can drop on, a thread of light ties its corner to a note that says where the agent opens and what it reads, before you let go. Wait over an initiative to see its cards, or over a card to see its steps. **Esc** puts the button back.
 
 ## Initiatives
 

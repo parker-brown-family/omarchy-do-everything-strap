@@ -205,6 +205,21 @@ FloatingWindow {
     if (d.level === "initiative") pickupInitiative(d.x); else pickup(d.x)
   }
   function dragStop() { dragging = false; drop = null; dwell.stop() }
+  // Where on the stage the thing with this id is drawn, for what hangs off it.
+  function boxOf(id) {
+    var step = id.indexOf(".") > 0, top = id === "all" || id[0] === "i"
+    var view = step ? stepStrip : top ? iniStrip : belt, list = step ? (item ? item.steps : []) : top ? initiatives : items
+    for (var i = 0; i < list.length; i++) if (list[i].id === (id === "all" ? "" : id)) break
+    var it = i < list.length ? view.itemAtIndex(i) : null
+    if (it) {
+      var r = it.box.mapToItem(stage, 0, 0, it.box.width, it.box.height), v = view.mapToItem(stage, 0, 0, view.width, view.height)
+      var left = Math.max(r.x, v.x), right = Math.min(r.x + r.width, v.x + v.width), p = paneScroll.mapToItem(stage, 0, 0)
+      if (right - left > 24 && (!step || r.y + r.height > p.y && r.y < p.y + paneScroll.height)) return { x: left, y: r.y, w: right - left, h: r.height }
+    }
+    // Run off the end of its row: the open card's own title stands for it.
+    var t = pane.mapToItem(stage, 0, 0)
+    return { x: t.x + 12, y: t.y + 10, w: 320, h: 40 }
+  }
   function holds(box, x, y) {
     if (!box || !box.visible) return false
     var p = stage.mapToItem(box, x, y)
@@ -245,22 +260,24 @@ FloatingWindow {
     }
   }
   // Near either end of a row, the row runs on; near the foot or the head of the pane, so does it.
-  Timer {
-    interval: 16; repeat: true; running: win.dragging
+  // By the clock and not by the frame, so a slow screen runs on as fast.
+  FrameAnimation {
+    running: win.dragging
     onTriggered: {
+      var ticks = Math.min(0.25, frameTime) / 0.016
       var x = win.dragAt.x, y = win.dragAt.y, strips = [iniStrip, belt, stepStrip], edge = 44, before
       for (var i = 0; i < strips.length; i++) {
         var v = strips[i]
         if (!v.visible || !v.parent.visible || !win.holds(v, x, y) || (v === stepStrip && !win.holds(paneScroll, x, y))) continue
         before = v.contentX
         var px = stage.mapToItem(v, x, y).x, by = px < edge ? px - edge : px > v.width - edge ? px - v.width + edge : 0
-        if (by) win.runTo(v, v.contentX + by / 4)
+        if (by) win.runTo(v, v.contentX + by / 2.4 * ticks)
         if (v.contentX !== before) return win.look()
       }
       if (!win.holds(paneScroll, x, y)) return
       var py = stage.mapToItem(paneScroll, x, y).y, dy = py < edge ? py - edge : py > paneScroll.height - edge ? py - paneScroll.height + edge : 0
       before = paneScroll.contentY
-      if (dy) win.scrollTo(before + dy / 5)
+      if (dy) win.scrollTo(before + dy / 5 * ticks)
       if (paneScroll.contentY !== before) win.look()
     }
   }
@@ -521,6 +538,7 @@ FloatingWindow {
   // steps and the files sit in recessed trays inside the pane.
   function mix(a, b, t) { return Qt.rgba(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, 1) }
   readonly property color black: "#000000"
+  readonly property color white: "#ffffff"
   readonly property color bandFill: mix(bg, ink, 0.05)
   readonly property color cardFill: mix(bg, black, 0.22)
   readonly property color paneFill: mix(bg, ink, 0.09)
@@ -590,7 +608,7 @@ FloatingWindow {
               Pill {
                 id: agentPill
                 agent: true; strong: true; label: "new"; grabs: true
-                opacity: win.dragging ? 0.35 : 1
+                away: win.dragging
                 onClicked: win.askNew()
                 onPulled: function(x, y) { var p = agentPill.mapToItem(stage, x, y); win.dragTo(p.x, p.y) }
                 onLetGo: if (win.dragging) win.dragEnd()
@@ -955,34 +973,125 @@ FloatingWindow {
         }
       }
 
-      // The agent in your hand: its sign at the pointer, and what it would take up.
-      Rectangle {
+      // The agent in your hand. The letters are the pointer. Over something a
+      // drop would pick up, the light in the A's doorway jumps to that thing's
+      // corner and sews it to the words about it, which hang still beside it.
+      Item {
         id: hand
-        readonly property bool sure: win.dropId !== ""
+        anchors.fill: parent
         visible: win.dragging
-        width: 340; height: handCol.implicitHeight + 22; radius: 10
-        // Beside the pointer, and on its other side where the window ends.
-        x: win.dragAt.x + 18 + width > stage.width - 8 ? Math.max(8, win.dragAt.x - 18 - width) : win.dragAt.x + 18
-        y: win.dragAt.y + 18 + height > stage.height - 8 ? Math.max(8, win.dragAt.y - 18 - height) : win.dragAt.y + 18
-        color: win.mix(win.bg, win.hot, sure ? 0.16 : 0.04)
-        border.width: sure ? 2 : 1; border.color: sure ? win.phosphor : win.tint(win.ink, 0.3)
-        Glow { lit: hand.sure; kin: true }
-        AgentMark { id: handMark; anchors { left: parent.left; top: parent.top; leftMargin: 22; topMargin: 19 } scale: 2; transformOrigin: Item.TopLeft; opacity: hand.sure ? 1 : 0.5 }
-        Column {
-          id: handCol
-          anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: 80; rightMargin: 14; topMargin: 11 }
-          spacing: 3
-          Text { visible: text !== ""; text: win.tag.head; textFormat: Text.PlainText; color: win.hot; font.family: win.family; font.pixelSize: 10; font.letterSpacing: 1.4; font.bold: true }
-          Text { width: parent.width; text: win.tag.title; textFormat: Text.PlainText; color: win.ink; font.family: win.family; font.pixelSize: 13; font.bold: hand.sure; wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight }
-          Repeater {
-            model: win.tag.lines
-            delegate: Row {
-              required property var modelData
-              spacing: 8
-              Text { width: 56; text: modelData[0]; textFormat: Text.PlainText; color: win.dim; font.family: win.family; font.pixelSize: 11 }
-              Text { width: handCol.width - 64; text: modelData[1]; textFormat: Text.PlainText; color: win.ink; font.family: win.family; font.pixelSize: 11; elide: modelData[0] === "opens in" ? Text.ElideLeft : Text.ElideRight }
+        readonly property real size: 2.2
+        readonly property real gap: 38
+        property point at
+        property point light
+        property point words
+        property var trail: []
+        property string over: ""
+        property bool sure: false
+        property real sewn: 0
+        property real clock: 0
+        // The end of the thread on the words' side.
+        readonly property point knot: Qt.point(Math.max(tip.x, Math.min(light.x, tip.x + tip.width)), Math.max(tip.y, Math.min(light.y, tip.y + tip.height)))
+        onVisibleChanged: { trail = []; over = ""; sewn = 0; sure = false; if (visible) step(0) }
+        function near(from, to, k, dt) { var f = 1 - Math.exp(-k * dt); return Qt.point(from.x + (to.x - from.x) * f, from.y + (to.y - from.y) * f) }
+        function step(dt) {
+          var w = 18.5 * size, h = 16 * size, first = !trail.length
+          clock += dt
+          at = Qt.point(win.dragAt.x - w * 0.5, win.dragAt.y - h * 0.94)
+          trail = [at].concat(trail).slice(0, 7)
+          var d = win.drop, spot = d && d.over ? win.boxOf(d.over) : null
+          var home = Qt.point(at.x + 6.66 * size, at.y + 13.76 * size)
+          if (!spot) { over = ""; sure = false; sewn = 0; light = first ? home : near(light, home, 26, dt); return }
+          var fresh = over === "", moved = over !== d.over
+          over = d.over; sure = !!d.id
+          if (moved) sewn = 0
+          // The words go below what they are about, or above where there is no room.
+          var below = spot.y + spot.h + gap + tip.height < height - 8
+          var right = spot.x + spot.w + gap + tip.width < width - 10
+          var x = right ? spot.x + spot.w + gap : spot.x - gap - tip.width
+          x = Math.max(8, Math.min(x, width - tip.width - 8))
+          var y = below ? spot.y + spot.h + gap * 0.8 : spot.y - gap * 0.8 - tip.height
+          words = fresh ? Qt.point(x, y) : near(words, Qt.point(x, y), 24, dt)
+          var corner = Qt.point(right ? spot.x + spot.w : spot.x, below ? spot.y + spot.h : spot.y)
+          light = near(light, sure ? corner : home, 26, dt)
+          if (sure && Math.abs(light.x - corner.x) + Math.abs(light.y - corner.y) < 8) sewn = Math.min(1, sewn + dt / 0.16)
+        }
+        // The letters are the pointer, so the arrow goes wherever the hand does.
+        MouseArea { anchors.fill: parent; acceptedButtons: Qt.NoButton; cursorShape: Qt.BlankCursor }
+        FrameAnimation { running: win.dragging; onTriggered: hand.step(Math.min(0.05, frameTime)) }
+
+        // The thread: corner to corner, with a bead of light running along it.
+        Item {
+          visible: tip.visible && hand.sewn > 0
+          x: hand.light.x; y: hand.light.y
+          readonly property real dx: hand.knot.x - hand.light.x
+          readonly property real dy: hand.knot.y - hand.light.y
+          readonly property real reach: Math.sqrt(dx * dx + dy * dy) * hand.sewn
+          rotation: Math.atan2(dy, dx) * 180 / Math.PI
+          transformOrigin: Item.TopLeft
+          RectangularShadow { x: 0; y: -2; width: parent.reach; height: 4; radius: 2; color: win.phosphor; blur: 18; spread: 4 }
+          Rectangle { x: 0; y: -2; width: parent.reach; height: 4; radius: 2; color: win.phosphor }
+          Rectangle { x: 0; y: -0.75; width: parent.reach; height: 1.5; color: win.mix(win.phosphor, win.white, 0.75) }
+          Rectangle { visible: hand.sewn === 1; width: 9; height: 5; radius: 2.5; y: -2.5; x: (parent.reach - 9) * ((hand.clock * 1.3) % 1); color: "#ffffff" }
+        }
+        Rectangle {
+          id: tip
+          visible: hand.over !== "" && !!win.drop
+          x: hand.words.x; y: hand.words.y; z: -1
+          width: tipCol.width + 28; height: tipCol.implicitHeight + 20; radius: 8
+          color: win.mix(win.bg, win.black, 0.45)
+          border.width: hand.sure ? 1.5 : 1; border.color: hand.sure ? win.phosphor : win.tint(win.ink, 0.3)
+          Glow { kin: hand.sure }
+          Column {
+            id: tipCol
+            x: 14; y: 10
+            width: Math.min(330, Math.max(tipHead.implicitWidth, tipTitle.implicitWidth, tipLines.implicitWidth))
+            spacing: 3
+            Text { id: tipHead; visible: text !== ""; text: win.tag.head; textFormat: Text.PlainText; color: win.hot; font.family: win.family; font.pixelSize: 10; font.letterSpacing: 1.4; font.bold: true }
+            Text { id: tipTitle; width: parent.width; text: win.tag.title; textFormat: Text.PlainText; color: win.ink; font.family: win.family; font.pixelSize: 13; font.bold: hand.sure; wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight }
+            Column {
+              id: tipLines
+              spacing: 3
+              Repeater {
+                model: win.tag.lines
+                delegate: Row {
+                  required property var modelData
+                  spacing: 8
+                  Text { width: 56; text: modelData[0]; textFormat: Text.PlainText; color: win.dim; font.family: win.family; font.pixelSize: 11 }
+                  Text { width: Math.min(266, implicitWidth); text: modelData[1]; textFormat: Text.PlainText; color: win.ink; font.family: win.family; font.pixelSize: 11; elide: modelData[0] === "opens in" ? Text.ElideLeft : Text.ElideRight }
+                }
+              }
             }
           }
+        }
+        // Where the hand has just been.
+        Repeater {
+          model: 3
+          delegate: AgentMark {
+            required property int index
+            readonly property var was: hand.trail[Math.min(hand.trail.length - 1, (index + 1) * 2)] || hand.at
+            x: was.x; y: was.y; scale: hand.size; transformOrigin: Item.TopLeft
+            ink: win.phosphor; light: win.phosphor
+            opacity: Math.min(1, (Math.abs(was.x - hand.at.x) + Math.abs(was.y - hand.at.y)) / 40) * (0.2 - index * 0.06)
+          }
+        }
+        Item {
+          x: hand.at.x - 24; y: hand.at.y - 24
+          width: 18.5 * hand.size + 48; height: 16 * hand.size + 48
+          layer.enabled: true
+          layer.effect: MultiEffect { blurEnabled: true; blur: 1; blurMax: 22 }
+          opacity: hand.sure ? 0.95 : 0.4
+          AgentMark { x: 24; y: 24; scale: hand.size; transformOrigin: Item.TopLeft; ink: win.phosphor; light: win.phosphor }
+        }
+        AgentMark { x: hand.at.x; y: hand.at.y; scale: hand.size; transformOrigin: Item.TopLeft; light: "transparent" }
+        // The light out of the doorway.
+        Rectangle {
+          id: chip
+          readonly property bool off: hand.sure && hand.sewn > 0
+          width: off ? 12 : 3.2 * hand.size; height: off ? 15 : 4.48 * hand.size
+          x: hand.light.x - width / 2; y: hand.light.y - height / 2
+          color: off ? win.mix(win.phosphor, win.white, 0.45) : win.phosphor
+          RectangularShadow { z: -1; anchors.fill: parent; color: win.phosphor; blur: chip.off ? 26 : 10; spread: chip.off ? 7 : 1 }
         }
       }
 
@@ -991,18 +1100,14 @@ FloatingWindow {
     }
 
     // Ctrl+wheel resizes everything, wherever the pointer is. Without Ctrl the
-    // wheel passes through to the strip or pane under the pointer.
-    MouseArea {
+    // wheel goes to the strip or pane under the pointer. A handler and not a
+    // MouseArea: an area up here would own the cursor for the whole window.
+    Item {
       anchors.fill: parent
-      acceptedButtons: Qt.NoButton
-      onWheel: function(w) {
-        if (w.modifiers & Qt.ControlModifier) {
-          var d = w.angleDelta.y !== 0 ? w.angleDelta.y : w.angleDelta.x
-          if (d !== 0) win.zoomBy(d > 0 ? 0.1 : -0.1)
-          w.accepted = true
-        } else {
-          w.accepted = false
-        }
+      WheelHandler {
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+        acceptedModifiers: Qt.ControlModifier
+        onWheel: function(w) { if (w.angleDelta.y !== 0) win.zoomBy(w.angleDelta.y > 0 ? 0.1 : -0.1) }
       }
     }
   }
@@ -1113,17 +1218,19 @@ FloatingWindow {
   component AgentMark: Item {
     id: mark
     property bool filled: false
+    property color ink: filled ? win.bg : win.ink
+    property color light: filled ? "transparent" : win.hot
     implicitWidth: 18.5; implicitHeight: 16
     Shape {
       anchors.fill: parent
       preferredRendererType: Shape.CurveRenderer
       ShapePath {
-        strokeWidth: -1; fillColor: mark.filled ? win.bg : win.ink
+        strokeWidth: -1; fillColor: mark.ink
         PathSvg { path: mark.filled ? "M18.50 0.00 L4.39 0.00 L0.00 16.00 L3.48 16.00 L4.10 13.77 L4.10 10.56 L4.98 10.56 L6.66 4.43 L8.34 10.56 L9.22 10.56 L9.22 13.77 L9.54 14.94 L9.54 16.00 L18.50 16.00 L18.50 7.36 L12.42 7.36 L12.42 10.40 L15.14 10.40 L15.14 12.64 L12.39 12.64 L9.85 3.36 L18.50 3.36 Z M5.06 11.52 L5.06 16.00 L8.26 16.00 L8.26 11.52 Z"
           : "M18.50 0.00 L4.39 0.00 L0.00 16.00 L3.48 16.00 L6.66 4.43 L9.54 14.94 L9.54 16.00 L18.50 16.00 L18.50 7.36 L12.42 7.36 L12.42 10.40 L15.14 10.40 L15.14 12.64 L12.39 12.64 L9.85 3.36 L18.50 3.36 Z" }
       }
       ShapePath {
-        strokeWidth: -1; fillColor: mark.filled ? "transparent" : win.hot
+        strokeWidth: -1; fillColor: mark.light
         PathSvg { path: "M8.26 11.52 L8.26 16.00 L5.06 16.00 L5.06 11.52 Z" }
       }
     }
@@ -1137,6 +1244,8 @@ FloatingWindow {
     property bool quiet: false
     // Can be dragged off its place: pulled while it is, letGo at the end.
     property bool grabs: false
+    // Its letters are out in your hand.
+    property bool away: false
     readonly property bool hovered: pillMouse.containsMouse
     signal clicked()
     signal pulled(real x, real y)
@@ -1146,15 +1255,15 @@ FloatingWindow {
     implicitHeight: 28
     radius: 14
     opacity: quiet ? 0.55 : 1
-    color: strong ? win.hot : (pillMouse.containsMouse && !quiet ? win.tint(win.ink, 0.14) : win.tint(win.ink, 0.07))
+    color: away ? "transparent" : strong ? win.hot : (pillMouse.containsMouse && !quiet ? win.tint(win.ink, 0.14) : win.tint(win.ink, 0.07))
     border.width: 1
     border.color: strong ? win.hot : win.tint(win.ink, 0.22)
     Row {
       id: pillRow
       anchors.centerIn: parent
       spacing: 7
-      AgentMark { visible: pill.agent; anchors.verticalCenter: parent.verticalCenter; filled: pill.strong }
-      Text { anchors.verticalCenter: parent.verticalCenter; text: pill.label; textFormat: Text.PlainText; color: pill.strong ? win.bg : win.ink; font.family: win.family; font.pixelSize: 12; font.bold: pill.strong }
+      AgentMark { visible: pill.agent; opacity: pill.away ? 0 : 1; anchors.verticalCenter: parent.verticalCenter; filled: pill.strong }
+      Text { anchors.verticalCenter: parent.verticalCenter; text: pill.label; textFormat: Text.PlainText; color: pill.away ? win.hot : pill.strong ? win.bg : win.ink; font.family: win.family; font.pixelSize: 12; font.bold: pill.strong }
     }
     MouseArea {
       id: pillMouse
@@ -1163,7 +1272,7 @@ FloatingWindow {
       anchors.fill: parent
       hoverEnabled: true
       preventStealing: pill.grabs
-      cursorShape: pill.quiet ? Qt.ArrowCursor : pill.grabs ? (pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor) : Qt.PointingHandCursor
+      cursorShape: pill.quiet ? Qt.ArrowCursor : pill.grabs ? (win.dragging ? Qt.BlankCursor : Qt.OpenHandCursor) : Qt.PointingHandCursor
       onPressed: function(m) { from = Qt.point(m.x, m.y); away = false }
       onPositionChanged: function(m) {
         if (!pill.grabs || !pressed) return
