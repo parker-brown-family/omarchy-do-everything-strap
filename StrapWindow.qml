@@ -937,16 +937,26 @@ FloatingWindow {
     Text { Layout.fillWidth: true; text: body; textFormat: Text.PlainText; color: loud ? win.bad : win.ink; font.bold: loud; font.family: win.family; font.pixelSize: 14; wrapMode: Text.Wrap; lineHeight: 1.25 }
   }
 
-  // The sign for an agent, on every button that opens one: an A whose line
-  // turns in at the foot to make a G. docs/img/agent.svg is the same shape.
-  component AgentMark: Shape {
+  // The sign for an agent, on every button that opens one: an A and a G that
+  // share a leg, with a cursor in the A's doorway. On a filled button the sign
+  // is one colour, so a gap round the cursor keeps it apart from the legs.
+  // docs/img/agent.svg is the same shape.
+  component AgentMark: Item {
     id: mark
-    property color ink: win.ink
-    implicitWidth: 14.4; implicitHeight: 14
-    preferredRendererType: Shape.CurveRenderer
-    ShapePath {
-      strokeWidth: -1; fillColor: mark.ink
-      PathSvg { path: "M8.31 5.97 L7.24 4.17 L3.29 11.98 L11.01 11.98 L9.51 9.15 L7.97 9.15 L7.97 7.14 L10.73 7.14 L14.35 14 L0 14 L7.09 0 L10.05 4.93 Z" }
+    property bool filled: false
+    implicitWidth: 18.5; implicitHeight: 16
+    Shape {
+      anchors.fill: parent
+      preferredRendererType: Shape.CurveRenderer
+      ShapePath {
+        strokeWidth: -1; fillColor: mark.filled ? win.bg : win.ink
+        PathSvg { path: mark.filled ? "M18.50 0.00 L4.39 0.00 L0.00 16.00 L3.48 16.00 L4.10 13.77 L4.10 10.56 L4.98 10.56 L6.66 4.43 L8.34 10.56 L9.22 10.56 L9.22 13.77 L9.54 14.94 L9.54 16.00 L18.50 16.00 L18.50 7.36 L12.42 7.36 L12.42 10.40 L15.14 10.40 L15.14 12.64 L12.39 12.64 L9.85 3.36 L18.50 3.36 Z M5.06 11.52 L5.06 16.00 L8.26 16.00 L8.26 11.52 Z"
+          : "M18.50 0.00 L4.39 0.00 L0.00 16.00 L3.48 16.00 L6.66 4.43 L9.54 14.94 L9.54 16.00 L18.50 16.00 L18.50 7.36 L12.42 7.36 L12.42 10.40 L15.14 10.40 L15.14 12.64 L12.39 12.64 L9.85 3.36 L18.50 3.36 Z" }
+      }
+      ShapePath {
+        strokeWidth: -1; fillColor: mark.filled ? "transparent" : win.hot
+        PathSvg { path: "M8.26 11.52 L8.26 16.00 L5.06 16.00 L5.06 11.52 Z" }
+      }
     }
   }
 
@@ -968,7 +978,7 @@ FloatingWindow {
       id: pillRow
       anchors.centerIn: parent
       spacing: 7
-      AgentMark { visible: pill.agent; anchors.verticalCenter: parent.verticalCenter; ink: pill.strong ? win.bg : win.ink }
+      AgentMark { visible: pill.agent; anchors.verticalCenter: parent.verticalCenter; filled: pill.strong }
       Text { anchors.verticalCenter: parent.verticalCenter; text: pill.label; textFormat: Text.PlainText; color: pill.strong ? win.bg : win.ink; font.family: win.family; font.pixelSize: 12; font.bold: pill.strong }
     }
     MouseArea { id: pillMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: pill.quiet ? Qt.ArrowCursor : Qt.PointingHandCursor; onClicked: pill.clicked() }

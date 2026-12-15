@@ -84,7 +84,7 @@ strap take s1 --by claude      # one agent picks an answer up; a second is refus
 strap lint                     # dead files, dates that are only in the words
 ```
 
-Every button that opens an agent wears the same sign, an A and a G drawn as one line. They start `claude`, in [Terminal Delight](https://github.com/parker-brown-family/terminal-delight) when it is running on workspace 1 (`STRAP_WORKSPACE` names another) and in your terminal when it isn't. They pass the card with a Claude Code option, so other agents won't work there yet. **Pickup** is the only one that starts work before you type: your press is its go, for that card and nothing wider. `/strap` itself works in any agent that reads skills.
+Every button that opens an agent wears the same sign, an A and a G that share a leg. They start `claude`, in [Terminal Delight](https://github.com/parker-brown-family/terminal-delight) when it is running on workspace 1 (`STRAP_WORKSPACE` names another) and in your terminal when it isn't. They pass the card with a Claude Code option, so other agents won't work there yet. **Pickup** is the only one that starts work before you type: your press is its go, for that card and nothing wider. `/strap` itself works in any agent that reads skills.
 
 ## What it touches
 
