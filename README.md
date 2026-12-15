@@ -8,10 +8,10 @@ It is an [Omarchy](https://omarchy.org) shell plugin. Agents put cards on it, ea
 
 ## Install
 
-Needs Omarchy 4, and Claude Code for the two buttons that open an agent.
+Needs Omarchy 4 and Python 3, which it already has. Everything else is optional: Claude Code for the two buttons that open an agent, and [ripdrag](https://github.com/nik012003/ripdrag) for dragging a file out.
 
 ```bash
-omarchy plugin add https://github.com/parker-brown-family/omarchy-do-everything-strap.git --enable
+omarchy plugin add https://github.com/parker-brown-family/omarchy-do-everything-strap --enable
 ```
 
 Then say this to your agent:
@@ -68,7 +68,7 @@ o.bind("SUPER + D", "Do Everything Strap", "omarchy-shell strap summon")
 
 ## Files
 
-A file opens floating over the strap instead of taking a tile. HTML gets a browser window of its own when your browser is a Chromium one. Only document types open; anything else an agent attached can be dragged or its path copied, never run. Dragging needs [ripdrag](https://github.com/nik012003/ripdrag).
+A file opens floating over the strap instead of taking a tile. HTML gets a browser window of its own when your browser is a Chromium one. Only document types open; anything else an agent attached can be dragged or its path copied, never run.
 
 ## For agents
 
@@ -82,6 +82,33 @@ strap lint                     # dead files, dates that are only in the words
 ```
 
 **+** and **A** start `claude`, in [Terminal Delight](https://github.com/parker-brown-family/terminal-delight) when it is running and in your terminal when it isn't. They pass the card with a Claude Code option, so other agents won't work there yet. `/strap` itself works in any agent that reads skills.
+
+## What it touches
+
+The plugin makes no network requests of its own. It runs as you, like every Omarchy plugin, and writes:
+
+- `~/.local/state/strap/`: your list, the window's zoom, and the folder where **+** opens an agent;
+- `~/.local/share/applications/brownfamilysports.strap.desktop`: so Super+Space finds it;
+- a short-lived note for the agent you open, in your session's runtime folder.
+
+The setup step adds the links, the key and the hook, and only what you said yes to.
+
+## Remove
+
+```bash
+omarchy plugin remove brownfamilysports.strap
+rm ~/.local/share/applications/brownfamilysports.strap.desktop
+```
+
+If your agent set the strap up, undo that too. These are links into the plugin, so nothing of yours goes with them:
+
+```bash
+rm ~/.local/bin/strap ~/.claude/skills/strap
+```
+
+Then take the `Do Everything Strap` line out of `~/.config/hypr/bindings.lua`, and the `strap news` hook out of `~/.claude/settings.json`, if you said yes to them.
+
+Your list stays in `~/.local/state/strap/` and your answers in `~/.config/strap/`. Delete both folders if you are done with them.
 
 ## Tests
 

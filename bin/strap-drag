@@ -1,11 +1,11 @@
 #!/bin/bash
 # strap-drag: "drag" on the strap. Opens ripdrag, a small window holding the
 # file itself, to drag into a browser's upload slot or any app; it closes after
-# the drop. Your Hyprland config floats and pins it at the cursor.
+# the drop. It tiles like any window unless your Hyprland config floats it.
 #   strap-drag PATH
 set -uo pipefail
 f=${1:?strap-drag needs a file}
 [[ -e $f ]] || { echo "strap-drag: $f is gone" >&2; exit 3; }
 rd=$(command -v ripdrag || echo "$HOME/.cargo/bin/ripdrag")
-[[ -x $rd ]] || { echo "strap-drag: ripdrag is not installed (cargo install ripdrag)" >&2; exit 3; }
+[[ -x $rd ]] || { echo "strap-drag: dragging needs ripdrag, which is not here; the README links to it" >&2; exit 3; }
 setsid -f "$rd" -x -n -b -s 64 -W 320 -H 120 -- "$f" </dev/null >/dev/null 2>&1

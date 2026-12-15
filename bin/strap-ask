@@ -34,7 +34,8 @@ ws=${STRAP_WORKSPACE:-1}
 # the item itself, added to the system prompt.
 # Handed over as a file, so no shell quoting stands between the text and Claude.
 tell() { # NAME TEXT
-  local dir=${XDG_RUNTIME_DIR:-/tmp}/strap
+  # Never a shared folder such as /tmp: another user could put their own words there first.
+  local dir=${XDG_RUNTIME_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/strap}/strap
   local file=$dir/ask-$1.md
   if ((dry)); then echo "context for $file:"; printf '%s\n' "$2"; else
     mkdir -p -m 700 "$dir" && printf '%s\n' "$2" >"$file" || { echo "strap-ask: can't write $file" >&2; exit 2; }
