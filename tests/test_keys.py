@@ -69,6 +69,9 @@ class KeysTest(unittest.TestCase):
                 ("strap-ask", sh / "plugin/bin"), ("strap-open", sh / "plugin/bin"), ("strap-drag", sh / "plugin/bin")]:
             (at / b).unlink(missing_ok=True)
             (at / b).write_text(f'#!/bin/sh\necho "{b} $*" >>"{self.log}"\n'); (at / b).chmod(0o755)
+        # It keeps the code each press came with to one side, so the log says what was asked for.
+        self.codes = self.dir / "codes"
+        (sh / "plugin/bin/strap-ask").write_text(f'#!/bin/sh\n[ "$1" = --press ] && echo "$2" >>"{self.codes}" && shift 2\necho "strap-ask $*" >>"{self.log}"\n')
         (sh / "shell.qml").write_text(SHELL)
         self.store = self.dir / "strap.json"
         self.store.write_text(json.dumps({"version": 1, "next": 9, "items": STORE}))
@@ -350,6 +353,15 @@ v = [i.p[k] & 0xffffffff for k in range(i.w * i.h)]
 print(sum(1 for q in v if q >> 24), hash(tuple(v)))"""
         shown, which = subprocess.run([sys.executable, "-c", code], env=self.env, capture_output=True, text=True, check=True).stdout.split()
         return int(shown), which
+
+    def test_the_strap_says_yes_once_to_the_code_of_a_press_and_to_no_other(self):
+        def asked(code):
+            return subprocess.run(["quickshell", "ipc", "-p", str(self.dir / "shell"), "call", "strap", "pressed", code], env=self.env, capture_output=True, text=True).stdout.strip()
+        self.x("key", "a")
+        self.until(lambda: self.codes.exists() and self.codes.read_text())
+        code = self.codes.read_text().strip()
+        self.assertRegex(code, "^[0-9a-f]{32}$")
+        self.assertEqual([asked("0" * 32), asked(code), asked(code)], ["no", "yes", "no"])
 
     def test_the_letters_are_the_pointer_while_they_are_dragged(self):
         self.x("mousemove", "500", "400"); time.sleep(0.4)

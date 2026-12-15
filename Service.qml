@@ -235,12 +235,27 @@ Scope {
     if (!art.path) return copyPath(art)
     job([pluginDir + "/bin/strap-drag", art.path], "", "Couldn't open the drag window for " + art.label)
   }
+  // Terminal Delight opens what you dropped without asking again, if this shell
+  // says you dropped it: each press makes a code, good once and for ten seconds,
+  // and "pressed" below is where it asks. Only the window's own pointer and keys
+  // lead here, so nothing can have a press made up by asking the shell for one.
+  property var presses: ({})
+  function press() {
+    var code = Qt.md5(Math.random() + " " + Math.random() + " " + Date.now())
+    presses[code] = Date.now()
+    return ["--press", code]
+  }
+  function wasPressed(code) {
+    var at = presses[code]
+    delete presses[code]
+    return at !== undefined && Date.now() - at < 10000
+  }
   function ask(itemId, initiative) {
-    job([pluginDir + "/bin/strap-ask"].concat(itemId ? ["--item", itemId] : initiative ? ["--initiative", initiative] : []), "", "Couldn't open an agent")
+    job([pluginDir + "/bin/strap-ask"].concat(press(), itemId ? ["--item", itemId] : initiative ? ["--initiative", initiative] : []), "", "Couldn't open an agent")
   }
 
   // An agent in the item's own folder, told the item and its handoff, that starts at once.
-  function pickup(itemId) { job([pluginDir + "/bin/strap-ask", "--pickup", itemId], "", "Couldn't open an agent") }
+  function pickup(itemId) { job([pluginDir + "/bin/strap-ask"].concat(press(), ["--pickup", itemId]), "", "Couldn't open an agent") }
 
   function toggle() { shown = !shown }
   // For a key: one press always ends with the strap here and listening, or
@@ -280,5 +295,6 @@ Scope {
     function summon(): void { root.summon() }
     function show(): void { root.shown = true }
     function hide(): void { root.shown = false }
+    function pressed(code: string): string { return root.wasPressed(code) ? "yes" : "no" }
   }
 }

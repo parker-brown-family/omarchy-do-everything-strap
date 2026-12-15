@@ -8,7 +8,7 @@ It is an [Omarchy](https://omarchy.org) shell plugin. Agents put cards on it, ea
 
 ## Install
 
-Needs Omarchy 4 and Python 3, which it already has. Everything else is optional: Claude Code for the buttons that open an agent, and [ripdrag](https://github.com/nik012003/ripdrag) for dragging a file out.
+Needs Omarchy 4 and Python 3, which it already has. Everything else is optional: a coding agent chosen in Omarchy (`omarchy default agent`) for the buttons that open one, and [ripdrag](https://github.com/nik012003/ripdrag) for dragging a file out.
 
 ```bash
 omarchy plugin add https://github.com/parker-brown-family/omarchy-do-everything-strap --enable
@@ -36,7 +36,7 @@ A card says why it matters and what done looks like. It can have steps, a date, 
 
 The AG button at the top is the only one that opens an agent. Click it, say what you want on the list, and an agent writes the card.
 
-Or drag it onto something. The agent opens in the right folder, reads the right handoff and starts:
+Or drag it onto something. Your agent pops up in the right folder, reads the right handoff and starts. Nothing asks if you are sure:
 
 | Drop it on | The agent gets |
 |---|---|
@@ -47,6 +47,8 @@ Or drag it onto something. The agent opens in the right folder, reads the right 
 ![The letters AG held over a step, which is lit, and a thread of light from its corner to a note naming the folder and the handoff](docs/img/pickup.png)
 
 The letters come off the button and become your pointer. Over something you can drop on, a thread of light ties its corner to a note that says where the agent opens and what it reads, before you let go. Wait over an initiative to see its cards, or over a card to see its steps. **Esc** puts the button back.
+
+It opens the agent you chose in Omarchy, the way Omarchy opens it: Claude Code, Codex, OpenCode or any other on its list. If you haven't chosen one, Omarchy's agents panel opens so you can. To give the strap an agent of its own, write its Omarchy name in `~/.config/strap/agent`. Kimi and Crush do a pickup in one go and close. Freebuff and DeepSeek Harness take no first message, so Omarchy puts it on your clipboard to paste.
 
 ## Initiatives
 
@@ -102,7 +104,7 @@ strap take s1 --by claude      # one agent picks an answer up; a second is refus
 strap lint                     # dead files, dates that are only in the words
 ```
 
-Every agent the strap opens starts `claude`, in [Terminal Delight](https://github.com/parker-brown-family/terminal-delight) when it is running on workspace 1 (`STRAP_WORKSPACE` names another) and in your terminal when it isn't. The card goes in with a Claude Code option, so other agents won't work there yet. A **pickup** is the only one that starts work before you type: the drop is its go, for what you dropped it on and nothing wider. `/strap` itself works in any agent that reads skills.
+Agents open through `omarchy-agent`, in your terminal. When [Terminal Delight](https://github.com/parker-brown-family/terminal-delight) is running on workspace 1 (`STRAP_WORKSPACE` names another), they open there instead: the tab is named after the card and the pane after what you dropped on, and from 0.5.6 it opens without asking. It checks with the strap that you really pressed, so an agent that claims you did still gets the question. What the agent needs to know is in a note, and its first message names the note. A **pickup** is the only one that starts work before you type: the drop is its go, for what you dropped it on and nothing wider. `/strap` itself works in any agent that reads skills.
 
 ## What it touches
 
