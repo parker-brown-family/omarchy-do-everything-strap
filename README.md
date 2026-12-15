@@ -81,7 +81,7 @@ strap take s1 --by claude      # one agent picks an answer up; a second is refus
 strap lint                     # dead files, dates that are only in the words
 ```
 
-**+** and **A** start `claude`, in [Terminal Delight](https://github.com/parker-brown-family/terminal-delight) when it is running and in your terminal when it isn't. They pass the card with a Claude Code option, so other agents won't work there yet. `/strap` itself works in any agent that reads skills.
+**+** and **A** start `claude`, in [Terminal Delight](https://github.com/parker-brown-family/terminal-delight) when it is running on workspace 1 (`STRAP_WORKSPACE` names another) and in your terminal when it isn't. They pass the card with a Claude Code option, so other agents won't work there yet. `/strap` itself works in any agent that reads skills.
 
 ## What it touches
 
@@ -89,9 +89,9 @@ The plugin makes no network requests of its own. It runs as you, like every Omar
 
 - `~/.local/state/strap/`: your list, the window's zoom, and the folder where **+** opens an agent;
 - `~/.local/share/applications/brownfamilysports.strap.desktop`: so Super+Space finds it;
-- a short-lived note for the agent you open, in your session's runtime folder.
+- one note for each agent you open with **A**, or with **+** while an initiative is picked, in your session's runtime folder. Notes older than a day are cleared when the next is written.
 
-The setup step adds the links, the key and the hook, and only what you said yes to.
+Setup links the command and the skill into `~/.local/bin` and your agents' skill folders, and writes your answers to `~/.config/strap/`. The key and the hook are added only if you say yes.
 
 ## Remove
 
@@ -100,10 +100,10 @@ omarchy plugin remove brownfamilysports.strap
 rm ~/.local/share/applications/brownfamilysports.strap.desktop
 ```
 
-If your agent set the strap up, undo that too. These are links into the plugin, so nothing of yours goes with them:
+If your agent set the strap up, undo that too. These are links into the plugin, one for each agent you use, and this removes nothing that isn't a link:
 
 ```bash
-rm ~/.local/bin/strap ~/.claude/skills/strap
+for l in ~/.local/bin/strap ~/.claude/skills/strap ~/.codex/skills/strap ~/.agents/skills/strap; do [ -L "$l" ] && rm "$l"; done
 ```
 
 Then take the `Do Everything Strap` line out of `~/.config/hypr/bindings.lua`, and the `strap news` hook out of `~/.claude/settings.json`, if you said yes to them.
@@ -113,7 +113,7 @@ Your list stays in `~/.local/state/strap/` and your answers in `~/.config/strap/
 ## Tests
 
 ```bash
-python3 -m unittest tests/test_strap.py tests/test_open.py tests/test_skill.py
+python3 -m unittest tests/test_strap.py tests/test_ask.py tests/test_open.py tests/test_skill.py
 python3 -m unittest tests/test_keys.py  # real key presses on a private X display
 tests/reader.sh                         # where an opened file lands, in a private Hyprland
 tests/render.sh STORE.json OUT.png      # the window on a private X display

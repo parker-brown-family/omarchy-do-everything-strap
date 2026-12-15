@@ -80,14 +80,29 @@ Scope {
     lastText = text
     try {
       var d = JSON.parse(text)
+      check(d)
       // The file is already in the order to show: bin/strap arranges it.
-      items = d.items || []
+      items = d.items
       initiatives = d.initiatives || []
       loadError = ""
     } catch (e) {
       loadError = "The list file is damaged, so this may be out of date (" + e + ")."
     }
     loaded = true
+  }
+
+  // What the window reads without asking, so one bad card can't blank the rest.
+  function check(d) {
+    function all(list, words, then) {
+      if (!Array.isArray(list)) throw "a part of it is not a list"
+      list.forEach(function(x) {
+        if (!x || words.some(function(k) { return typeof x[k] !== "string" })) throw "a card or a file in it is incomplete"
+        if (then) then(x)
+      })
+    }
+    function files(x) { all(x.artifacts, ["label"]) }
+    all(d && d.items, ["id", "title", "status"], function(x) { files(x); all(x.steps, ["id", "title", "status"], files) })
+    all(d.initiatives || [], ["id", "name"])
   }
 
   FileView {
@@ -142,12 +157,11 @@ Scope {
     return "file://" + path.split("/").map(function(seg) { return encodeURIComponent(seg) }).join("/")
   }
 
-  function setStatus(id, status) {
-    job([pluginDir + "/bin/strap", "status", id, status, "--by", "person"], "", "Couldn't mark " + id + " " + status)
-  }
-  // Moves show at once and are written one after another, so holding the key
-  // never lands them out of order. Until the last is written, the list on
-  // screen is ahead of the file, and parse() leaves it alone.
+  // Everything the window changes is written one after another, in the order it
+  // was asked for: an undo never overtakes the tick it undoes, and holding a
+  // move key never lands the moves out of order. A move shows at once, so until
+  // the last is written the screen is ahead of the file, and parse() leaves it.
+  function setStatus(id, status) { queueMove(id, ["status", id, status, "--by", "person"]) }
   property var moves: []
   function move(id, place) { queueMove(id, ["move", id, String(place)]); items = moved(items, id, place - 1) }
   function moveInitiative(id, place) {
@@ -159,22 +173,21 @@ Scope {
   function unpin(id) { queueMove(id, ["unpin", id]) }
   function queueMove(id, argv) {
     var last = moves.length - 1
-    // The first is already running; a later one for the same card replaces it.
-    if (last > 0 && moves[last][1] === id) moves = moves.slice(0, -1)
+    // The first is already running; a later move of the same card replaces it.
+    if (last > 0 && moves[last][1] === id && moves[last][0] !== "status" && argv[0] !== "status") moves = moves.slice(0, -1)
     moves = moves.concat([argv])
     if (moves.length === 1) mover.start()
   }
   function moved(list, id, to) {
     for (var i = 0; i < list.length; i++) {
+      if (list[i].id !== id && id.indexOf(list[i].id + ".") !== 0) continue
       var out = list.slice()
       if (list[i].id === id) {
         out.splice(to, 0, out.splice(i, 1)[0])
         return out
       }
-      if (id.indexOf(list[i].id + ".") === 0) {
-        out[i] = Object.assign({}, list[i], { steps: moved(list[i].steps, id, to) })
-        return out
-      }
+      out[i] = Object.assign({}, list[i], { steps: moved(list[i].steps, id, to) })
+      return out
     }
     return list
   }
@@ -183,7 +196,8 @@ Scope {
     function start() { command = [root.pluginDir + "/bin/strap"].concat(root.moves[0]); running = true }
     stderr: StdioCollector { id: moveErr }
     onExited: function(code) {
-      if (code !== 0) root.actionError = "Couldn't move it: " + moveErr.text.trim().replace(/^strap: /, "")
+      var was = root.moves[0]
+      if (code !== 0) root.actionError = (was[0] === "status" ? "Couldn't mark " + was[1] + " " + was[2] : "Couldn't move it") + ": " + moveErr.text.trim().replace(/^strap: /, "")
       root.moves = root.moves.slice(1)
       if (root.moves.length) return Qt.callLater(start)
       root.lastText = ""

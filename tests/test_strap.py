@@ -286,5 +286,34 @@ class StrapTest(unittest.TestCase):
         self.assertEqual(self.store()["initiatives"], [])
 
 
+    def test_a_list_damaged_in_its_structure_is_never_written_over(self):
+        self.add("A"); self.add("B"); self.add("step", "--parent", "s1")
+        good = self.store()
+        def low(d): d["next"] = 1
+        def twins(d): d["items"][1]["id"] = "s1"
+        def null(d): d["items"][0] = None
+        def step_counter(d): d["items"][0]["next"] = 1
+        def no_files(d): del d["items"][0]["artifacts"]
+        def newer(d): d["version"] = 2
+        def bare(d): del d["next"]
+        for harm in (low, twins, null, step_counter, no_files, newer, bare):
+            d = json.loads(json.dumps(good)); harm(d)
+            text = json.dumps(d); Path(self.env["STRAP_FILE"]).write_text(text)
+            for args in (("add", "C", "--why", "w", "--done-when", "d", "--asked", "a"), ("initiative", "Garden"), ("arrange",)):
+                r = self.run_strap(*args, ok=False)
+                self.assertEqual(r.returncode, 2, (harm.__name__, args))
+                self.assertIn("nothing was written", r.stderr)
+            self.assertEqual(Path(self.env["STRAP_FILE"]).read_text(), text)
+
+    def test_a_card_too_big_to_read_is_refused(self):
+        item = self.add()
+        for args in (("edit", item, "--why", "x" * 4001), ("add", "Many", "--why", "w", "--done-when", "d", "--asked", "a", *["--artifact", "f=/tmp"] * 41)):
+            self.assertEqual(self.run_strap(*args, ok=False).returncode, 2)
+        for i in range(40):
+            self.run_strap("artifact", item, f"f{i}", "/tmp")
+        self.assertIn("40 files", self.run_strap("artifact", item, "one more", "/tmp", ok=False).stderr)
+        self.assertEqual(len(self.store()["items"][0]["artifacts"]), 40)
+
+
 if __name__ == "__main__":
     unittest.main()

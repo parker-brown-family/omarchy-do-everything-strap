@@ -84,6 +84,56 @@ def now() -> str:
     return _dt.datetime.now().astimezone().isoformat(timespec="seconds")
 
 
+# More than a card has ever needed, and few enough for the window to draw.
+MOST_FILES, MOST_STEPS, MOST_WORDS = 40, 60, 4000
+
+
+def wrong_with(data) -> str | None:
+    """What makes this a list that must not be written to, or None. Ids and the
+    counters matter most: a low counter would give two cards the same id."""
+    if not isinstance(data, dict) or data.get("version") != 1:
+        return "it is not a version 1 list"
+
+    def count(x):
+        return isinstance(x, int) and not isinstance(x, bool) and x > 0
+
+    def group(items, pattern, following, what, words):
+        if not isinstance(items, list):
+            return f"{what}s is not a list"
+        seen = set()
+        for x in items:
+            if not isinstance(x, dict) or not isinstance(x.get("id"), str) or not re.fullmatch(pattern + r"[1-9]\d*", x["id"]):
+                return f"a {what} has no proper id"
+            if x["id"] in seen:
+                return f"two {what}s are both {x['id']}"
+            seen.add(x["id"])
+            if any(not isinstance(x.get(k), str) for k in words):
+                return f"{x['id']} has no {' or '.join(k for k in words if not isinstance(x.get(k), str))}"
+        if not count(following) or any(int(re.search(r"\d+$", i).group()) >= following for i in seen):
+            return f"the next {what} number is already used or missing"
+        return None
+
+    words = ("title", "why", "done_when", "status", "by", "created")
+    bad = (group(data.get("items"), "s", data.get("next"), "card", words)
+           or group(data.get("initiatives", []), "i", data.get("next_initiative", 1), "initiative", ("name",)))
+    if bad:
+        return bad
+    for card in data["items"]:
+        bad = group(card.get("steps", []), re.escape(card["id"]) + r"\.", card.get("next", 1), "step", words)
+        if bad:
+            return f"{card['id']}: {bad}"
+        for x in [card, *card.get("steps", [])]:
+            if x["status"] not in STATUSES:
+                return f"{x['id']} has the status {x['status']!r}"
+            if "place" in x and (not isinstance(x["place"], int) or x["place"] < 0):
+                return f"{x['id']} has no proper place"
+            arts = x.get("artifacts")
+            if not isinstance(arts, list) or any(not isinstance(f, dict) or not isinstance(f.get("label"), str)
+                                                 or not isinstance(f.get("path", f.get("url")), str) for f in arts):
+                return f"{x['id']} has a damaged file entry"
+    return None
+
+
 class Store:
     """The store, held under an exclusive lock for the life of the `with`."""
 
@@ -98,8 +148,11 @@ class Store:
             self.data = json.loads(self.path.read_text())
         except FileNotFoundError:
             self.data = {"version": 1, "next": 1, "items": []}
-        except json.JSONDecodeError as e:
+        except (ValueError, RecursionError) as e:
             raise StrapError(f"{self.path} is not valid JSON ({e}); fix or move it, nothing was written")
+        bad = wrong_with(self.data)
+        if bad:
+            raise StrapError(f"{self.path} is damaged: {bad}; fix or move it, nothing was written")
         return self
 
     def save(self):
@@ -246,7 +299,7 @@ def cmd_initiative(a, st: Store):
     if a.rename:
         x["name"] = need(a.rename, "--rename", "Give the new name.")
     if a.about is not None:
-        x["about"] = a.about.strip()
+        x["about"] = need(a.about, "--about", "") if a.about.strip() else ""
     if a.place is not None and not a.rm:
         if not 1 <= a.place <= len(known):
             raise StrapError(f"{a.place}: there are {len(known)} places")
@@ -285,7 +338,7 @@ def set_when_and_who(it: dict, a) -> list[str]:
             # Read back with its weekday, so a wrong day is seen while writing it.
             print(f"{key} {when:%A, %B} {when.day}, {when.year}", file=sys.stderr)
         else:
-            it[key] = val
+            it[key] = need(val, "--" + key, "")
         changed.append(key)
     if it.get("from") and it.get("due") and it["from"] > it["due"][:10]:
         raise StrapError(f"it would start {it['from']}, after it is due ({it['due']})")
@@ -353,6 +406,8 @@ def make_artifact(label: str, target: str, primary: bool = False) -> dict:
 def need(text: str | None, what: str, example: str) -> str:
     if not text or not text.strip():
         raise StrapError(f"missing {what}. {example}")
+    if len(text) > MOST_WORDS:
+        raise StrapError(f"{what} is {len(text)} characters; {MOST_WORDS} is the most. Put the long version in a file and attach it")
     return text.strip()
 
 
@@ -399,6 +454,8 @@ def cmd_add(a, st: Store):
     why = need(a.why, "--why", "One line on why it matters now, in plain words.")
     done_when = need(a.done_when, "--done-when", "One line a person could check, e.g. 'ten applications show as sent'.")
     arts = []
+    if len(a.artifact or []) > MOST_FILES:
+        raise StrapError(f"{len(a.artifact)} files; a card holds {MOST_FILES}. Attach the folder instead")
     for spec in a.artifact or []:
         if "=" not in spec:
             raise StrapError(f"--artifact {spec!r}: write it as LABEL=PATH_OR_URL")
@@ -422,6 +479,8 @@ def cmd_add(a, st: Store):
         parent = st.find(a.parent)
         if "." in parent["id"]:
             raise StrapError(f"{a.parent} is already a step; the strap holds one level of steps, so add this under {parent['id'].split('.')[0]}")
+        if len(parent.get("steps", [])) >= MOST_STEPS:
+            raise StrapError(f"{a.parent} has {MOST_STEPS} steps, which is the most; make another card")
         item["id"] = f"{parent['id']}.{parent.get('next', 1)}"
         parent["next"] = parent.get("next", 1) + 1
         parent["updated"] = now()
@@ -460,6 +519,8 @@ def cmd_artifact(a, st: Store):
         for x in it["artifacts"]:
             x.pop("primary", None)
     it["artifacts"] = [x for x in it["artifacts"] if x["label"] != art["label"]] + [art]
+    if len(it["artifacts"]) > MOST_FILES:
+        raise StrapError(f"{a.id} has {MOST_FILES} files, which is the most. Attach the folder instead")
     it["updated"] = now()
     st.save()
     print(f"{a.id}: {art['label']} ({art['kind']})")

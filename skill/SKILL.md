@@ -76,7 +76,7 @@ strap add "Sign in to the bank again" --by claude --needs-them "The bank sends t
   --why "Two invoices can't be matched until it's done" --done-when "the bank opens signed in" --project ~/code/books
 ```
 
-The command refuses a card with neither `--asked` nor `--needs-them`, a near copy of an open card, and a fourth unasked card from one folder. A refusal means the card is probably wrong. `--asked` is a quotation, and they see it under YOU SAID: never put words in it they didn't say.
+The command refuses a card with neither `--asked` nor `--needs-them`, a near copy of an open card, a fourth unasked card from one folder, and a card too big to read (4,000 characters in one field, 40 files, 60 steps: attach a file or the folder instead). A refusal means the card is probably wrong. `--asked` is a quotation, and they see it under YOU SAID: never put words in it they didn't say.
 
 ## The rest of a card
 

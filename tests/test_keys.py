@@ -33,7 +33,7 @@ def art(label, **kw):
 
 def card(id, status="open", steps=(), artifacts=()):
     return {"id": id, "title": f"Card {id}", "why": "w", "done_when": "d", "status": status, "by": "test",
-            "project": "", "created": "x", "updated": "x", "artifacts": list(artifacts), "steps": list(steps)}
+            "project": "", "created": "x", "updated": "x", "artifacts": list(artifacts), "steps": list(steps), "next": len(steps) + 1}
 
 
 def step(id, status="open", artifacts=()):
@@ -178,6 +178,20 @@ class KeysTest(unittest.TestCase):
         self.assertEqual(self.lit(s), "s2")
         self.assertIn("Nothing to undo", self.press("u")["said"])
 
+    def test_an_undo_never_overtakes_the_tick_it_undoes(self):
+        real = self.dir / "shell/plugin/bin/strap"; kept = real.with_name("strap-real"); real.rename(kept)
+        # A tick that takes its time: the undo is asked for while it is still running.
+        real.write_text(f'#!/bin/sh\n[ "$1 $3" = "status done" ] && sleep 1.5\n"{kept}" "$@"; r=$?\necho "wrote $*" >>"{self.log}"; exit $r\n'); real.chmod(0o755)
+        self.press("3", "Return", "space", "u")
+        self.until(lambda: self.log.read_text().count("wrote status s3") == 2)
+        self.assertEqual(self.status("s3"), "open")
+
+    def test_a_list_with_a_broken_card_keeps_the_last_good_one_on_screen(self):
+        for bad in ("{}", '{"version": 1, "next": 2, "items": [null]}'):
+            self.store.write_text(bad)
+            time.sleep(5)
+            self.assertEqual(self.state()["item"], "s1")
+
     def test_n_goes_round_the_cards_that_are_your_move(self):
         self.assertEqual([self.lit(self.press("n")) for _ in range(3)], ["s2", "s4", "s2"])
 
@@ -276,6 +290,7 @@ class KeysTest(unittest.TestCase):
     def initiatives(self):
         d = json.loads(self.store.read_text())
         d["initiatives"] = [{"id": f"i{n}", "name": name} for n, name in ((1, "Garden"), (2, "Hiking"), (3, "Running"))]
+        d["next_initiative"] = 4
         for it, ini in zip(d["items"], ("i1", "i2", None, "i1")):
             if ini:
                 it["initiative"] = ini
