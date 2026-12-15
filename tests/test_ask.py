@@ -37,8 +37,10 @@ class AskTest(unittest.TestCase):
         lines = self.sent.read_text().split("\n")
         return lines[lines.index(flag) + 1]
 
-    def run_(self, prog, *args, stdin=""):
+    def run_(self, prog, *args, stdin="", ok=True):
         r = subprocess.run([REPO / "bin" / prog, *args], env=self.env, cwd=self.home, capture_output=True, text=True, input=stdin)
+        if not ok:
+            return r
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout.strip()
 
@@ -137,6 +139,15 @@ class AskTest(unittest.TestCase):
         (self.home / "clients").write_text(json.dumps([{"title": "Do Everything Strap", "floating": True}]))
         self.run_("strap-ask", "--pickup", card)
         self.assertIn("omarchy-shell -q strap hide", self.desktop.read_text())
+
+    def test_it_passes_on_a_start_that_failed_and_not_how_the_agent_ended(self):
+        card = self.card("Plant the beds")
+        self.program("omarchy-agent", "echo no terminal here >&2; exit 4")
+        r = self.run_("strap-ask", "--pickup", card, ok=False)
+        self.assertEqual((r.returncode, "no terminal here" in r.stderr), (4, True))
+        self.program("omarchy-agent", "sleep 2.6; echo it crashed >&2; exit 4")
+        r = self.run_("strap-ask", "--pickup", card, ok=False)
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
 
     def test_an_agent_that_answers_once_and_leaves_is_not_handed_a_message_to_wait_on(self):
         for name in ("wl-copy", "notify-send"):
