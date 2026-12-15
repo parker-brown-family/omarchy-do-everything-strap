@@ -82,7 +82,7 @@ The command refuses a card with neither `--asked` nor `--needs-them`, one with n
 
 ## The handoff: every card has one
 
-The card has a **pickup** button. It opens an agent in the card's `--project` folder, which reads the handoff and starts. That agent knows nothing you don't write down, so write the handoff for it:
+They drag the agent button onto a card, and an agent opens in the card's `--project` folder, reads the handoff and starts. That agent knows nothing you don't write down, so write the handoff for it:
 
 - **Where it stands:** what is true now, and how you know.
 - **What is left:** for an agent, in order. Then the person's own part, which the agent makes ready and leaves.
@@ -95,7 +95,10 @@ When the work moves, so does the handoff: edit the file, or `strap edit s1 --han
 
 ### You were opened by pickup
 
-Their press is the go for that one task. Read the handoff, check it against the folder, run `strap status s1 doing --by claude`, say where it stands in a few lines, and do the part that is yours. Get their part ready and say what is left for their hands. Before you stop, update the handoff and set `waiting` or `done`.
+Dropped on an initiative, the button gives you all its open cards; `strap show "Garden"` prints them again. Take one at a time, starting with the first you can move, and ask before the next. The rest of this holds for each card.
+
+
+Their drop is the go for that one task. Read the handoff, check it against the folder, run `strap status s1 doing --by claude`, say where it stands in a few lines, and do the part that is yours. Get their part ready and say what is left for their hands. Before you stop, update the handoff and set `waiting` or `done`.
 
 ## The rest of a card
 

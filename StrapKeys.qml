@@ -41,8 +41,8 @@ QtObject {
     { group: "Do", show: ["C"], says: "Copy the file's path", keys: [Qt.Key_C], shift: false, run: function() { win.withFile("copyPath") } },
     { group: "Do", show: ["Shift", "C"], says: "Copy the file itself, to paste into an app", keys: [Qt.Key_C], shift: true, run: function() { win.withFile("copyFile") } },
     { group: "Do", show: ["D"], says: "Open the small drag window. The drag needs the mouse", keys: [Qt.Key_D], run: function() { win.withFile("drag") } },
-    { group: "Do", show: ["A"], says: "Pickup: an agent in this card's folder reads its handoff and starts on it. On a step, on that step", keys: [Qt.Key_A], shift: false, run: function() { win.pickupLit() } },
-    { group: "Do", show: ["Shift", "A"], says: "New: an agent to add a card, to the initiative you have picked. + works too", keys: [Qt.Key_A], shift: true, run: function() { win.askNew() } },
+    { group: "Do", show: ["A"], says: "Pickup: an agent opens in the folder of what is lit, reads its handoff and starts. An initiative, a card or a step. Dragging the agent button onto one does the same", keys: [Qt.Key_A], shift: false, run: function() { win.pickupLit() } },
+    { group: "Do", show: ["Shift", "A"], says: "New: an agent to add a card, to the initiative you have picked. + works too, and so does a click on the agent button", keys: [Qt.Key_A], shift: true, run: function() { win.askNew() } },
     { keys: [Qt.Key_Plus, Qt.Key_Equal], run: function() { win.askNew() } },
     { group: "Do", show: ["Q"], says: "Ask: an agent that knows this card and waits for your question", keys: [Qt.Key_Q], run: function() { if (win.item) win.service.ask(win.item.id) } },
 
@@ -92,6 +92,8 @@ QtObject {
 
   function handle(e) {
     if (!win.service || (e.modifiers & (Qt.AltModifier | Qt.MetaModifier))) return
+    // With the agent in your hand, Esc puts it back and nothing else acts.
+    if (win.dragging) { if (e.key === Qt.Key_Escape) win.dragStop(); e.accepted = true; return }
     var ctrl = !!(e.modifiers & Qt.ControlModifier), shift = !!(e.modifiers & Qt.ShiftModifier)
     if (win.findOpen) {
       var f = win.finder

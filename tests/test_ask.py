@@ -83,6 +83,22 @@ class AskTest(unittest.TestCase):
         for said in ("handoffs/s1.md", "Plant the beds", "Water them"):
             self.assertIn(said, note)
 
+    def test_picking_up_an_initiative_tells_every_open_card_and_sits_where_most_of_them_are(self):
+        beds, shed = self.home / "beds", self.home / "shed"; beds.mkdir(); shed.mkdir()
+        self.run_("strap", "initiative", "Garden", "--about", "Beds, trees and the shed")
+        for title, folder in (("Paint the shed", shed), ("Dig the beds", beds), ("Buy the seed", beds), ("Sharpen the spade", shed)):
+            self.card(title, "--project", str(folder), "--initiative", "Garden")
+        self.card("Order strings", "--project", str(shed))
+        self.run_("strap", "done", "s4")
+        self.run_("strap-ask", "--pickup", "i1")
+        note = self.notes()[0].read_text()
+        self.assertIn(f"--dir={beds}\n", self.log.read_text())
+        self.assertIn("Pick\\ up\\ the\\ initiative\\ Garden", self.log.read_text())
+        for said in ("Beds, trees and the shed", "Paint the shed", "Dig the beds", "Buy the seed", "handoffs/s3.md", f"folder:    {shed}"):
+            self.assertIn(said, note)
+        for other in ("Sharpen the spade", "Order strings"):
+            self.assertNotIn(other, note)
+
     def test_pickup_says_so_when_the_folder_or_the_handoff_is_gone(self):
         folder = self.home / "garden"; folder.mkdir()
         item = self.card("Plant the beds", "--project", str(folder))

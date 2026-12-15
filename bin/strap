@@ -37,7 +37,9 @@ only watches the file, never reads half a write.
   strap initiatives                  list them, with how many cards each has open
   strap rm ID                         removes the item and its sub-belt
   strap ls [--json] [--all]           open items (--all includes done)
-  strap show ID [--json]
+  strap show ID [--json]             an item; or an initiative, by its name or i-number:
+                                     its open cards, their handoffs, and the folder most
+                                     of them share
   strap lint                          what an agent should fix: dead artifact paths, gaps
   strap path                          print the store file
 
@@ -675,7 +677,37 @@ def cmd_ls(a, st: Store):
                 print(f"{s['id']:>9}  {s['status']:<7} {s['title']}")
 
 
+def initiative_folder(cards: list[dict]) -> str:
+    """The folder most of these cards share; the one nearest the front wins a tie.
+    The window says the same before a pickup (folderOf in StrapWindow.qml)."""
+    there = [it["project"] for it in cards if it.get("project")]
+    return max(dict.fromkeys(there), key=there.count, default="")
+
+
+def show_initiative(a, st: Store):
+    x = find_initiative(st, a.id)
+    cards = [it for it in st.data["items"] if it.get("initiative") == x["id"] and it["status"] not in CLOSED]
+    folder = initiative_folder(cards)
+    if a.json:
+        json.dump({**x, "title": x["name"], "project": folder, "cards": cards}, sys.stdout, indent=1, ensure_ascii=False)
+        print()
+        return
+    print(f"{x['id']}  {x['name']}  (initiative, {len(cards)} open)")
+    if x.get("about"):
+        print(f"  about:     {x['about']}")
+    print(f"  folder:    {folder or 'none of its cards names one'}")
+    for it in cards:
+        print(f"\n  {it['id']}  {it['title']}  ({it['status']}){progress(it)}")
+        print(f"    why:       {it['why']}\n    done when: {it['done_when']}")
+        for key, label in (("needs_them", "only them:"), ("from", "from:     "), ("due", "due:      ")):
+            if it.get(key):
+                print(f"    {label} {it[key]}")
+        print(f"    folder:    {it.get('project') or 'none given'}\n    handoff:   {it.get('handoff') or 'none written yet'}")
+
+
 def cmd_show(a, st: Store):
+    if not re.match(r"s\d", a.id):
+        return show_initiative(a, st)
     it = st.find(a.id)
     if a.json:
         json.dump(it, sys.stdout, indent=1, ensure_ascii=False)

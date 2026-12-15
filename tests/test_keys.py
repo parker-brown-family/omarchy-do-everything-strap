@@ -20,7 +20,7 @@ ShellRoot {
     function state(): string {
       var w = svc.window
       return JSON.stringify({ shown: svc.shown, focused: w.focused, at: w.at, item: w.item ? w.item.id : "", step: w.step ? w.step.id : "",
-        file: w.files.length ? w.files[w.fileAt].art.label : "", help: w.helpOpen, query: w.helpQuery, top: w.helpFound.length ? w.helpFound[w.helpPick].says : "", hits: w.helpFound.length, said: w.said, ini: w.ini.name, shows: w.items.map(function(i) { return i.id }).join(" "), find: w.findOpen, typed: w.finder.query, hit: w.finder.hit ? w.finder.hit.id : "", found: w.finder.found.map(function(h) { return h.id }).join(" "), counts: svc.openCount + " open, " + svc.waitingCount + " yours, " + svc.laterCount + " later", zoom: svc.zoom, trouble: svc.actionError })
+        file: w.files.length ? w.files[w.fileAt].art.label : "", help: w.helpOpen, query: w.helpQuery, top: w.helpFound.length ? w.helpFound[w.helpPick].says : "", hits: w.helpFound.length, said: w.said, ini: w.ini.name, shows: w.items.map(function(i) { return i.id }).join(" "), find: w.findOpen, typed: w.finder.query, hit: w.finder.hit ? w.finder.hit.id : "", found: w.finder.found.map(function(h) { return h.id }).join(" "), counts: svc.openCount + " open, " + svc.waitingCount + " yours, " + svc.laterCount + " later", zoom: svc.zoom, hand: w.dragging, tag: w.dragging ? [w.tag.head, w.tag.title].concat(w.tag.lines.map(function(l) { return l[1] })).join(" | ") : "", trouble: svc.actionError })
     }
   }
 }
@@ -297,6 +297,93 @@ class KeysTest(unittest.TestCase):
         self.until(lambda: self.order() == ["s2", "s3", "s1", "s4"])
         self.x("mousemove", "110", "110", "click", "1"); time.sleep(0.4)
         self.assertEqual((self.lit(self.state()), self.order()), ("s2", ["s2", "s3", "s1", "s4"]))
+
+    def drag(self, *points, drop=True):
+        """The agent button, pulled from its place through these points. A third number waits there that long."""
+        at = (990, 28)
+        self.x("mousemove", "990", "28", "mousedown", "1")
+        for x, y, *wait in points:
+            for i in range(1, 9):
+                self.x("mousemove", str(at[0] + (x - at[0]) * i // 8), str(at[1] + (y - at[1]) * i // 8))
+            time.sleep(wait[0] if wait else 0.2)
+            at = (x, y)
+        s = self.state()
+        if drop:
+            self.x("mouseup", "1"); time.sleep(0.2)
+        return s
+
+    def picked(self):
+        return [l.split()[-1] for l in self.log.read_text().splitlines() if l.startswith("strap-ask --pickup")]
+
+    def test_the_agent_button_dropped_on_a_card_or_its_pane_picks_that_card_up(self):
+        s = self.drag((330, 110))
+        self.assertIn("PICK UP THIS CARD | Card s2 | the strap's own folder | no handoff yet", s["tag"])
+        self.until(lambda: self.picked() == ["s2"])
+        self.assertEqual((self.state()["hand"], self.state()["said"]), (False, "Opening an agent to pick up: Card s2"))
+        self.drag((500, 230))
+        self.until(lambda: self.picked() == ["s2", "s1"])
+
+    def test_waiting_over_a_card_opens_it_so_one_drag_reaches_its_step(self):
+        self.press("3")
+        self.assertEqual(self.drag((110, 110, 1.2), drop=False)["item"], "s1")
+        # The steps, under the card's four lines: the second is open, the first is done.
+        hits = {}
+        for x in (80, 190, 300, 400):
+            for y in range(300, 500, 20):
+                self.x("mousemove", str(x), str(y)); time.sleep(0.03)
+                hits.setdefault(self.state()["tag"].split(" | ")[1], (x, y))
+        self.assertIn("Already closed: Step s1.1", hits)
+        self.x("mousemove", *map(str, hits["Step s1.3"])); time.sleep(0.1)
+        self.x("mouseup", "1")
+        self.until(lambda: self.picked() == ["s1.3"])
+
+    def test_a_drag_held_at_the_end_of_the_belt_runs_it_on_to_the_last_card(self):
+        self.store.write_text(json.dumps({"version": 1, "next": 99, "items": [card(f"s{n}") for n in range(1, 13)]}))
+        self.until(lambda: "s12" in self.state()["shows"])
+        self.drag((1020, 110, 4))
+        self.until(lambda: self.picked() == ["s12"])
+
+    def test_the_agent_button_let_go_elsewhere_or_put_back_with_escape_opens_nothing(self):
+        self.drag((400, 28))
+        self.assertIn("Nothing picked up", self.state()["said"])
+        self.drag((330, 110), drop=False)
+        # Keys act on nothing while it is in the hand.
+        self.assertTrue(self.press("space", "a")["hand"])
+        self.assertFalse(self.press("Escape")["hand"])
+        self.x("mousemove", "340", "112"); self.x("mouseup", "1"); time.sleep(0.4)
+        s = self.state()
+        self.assertEqual((s["shown"], s["hand"], self.picked(), self.status("s2")), (True, False, [], "waiting"))
+        # A click is still "new", and a hand that shakes a little is a click.
+        self.x("mousemove", "990", "28", "mousedown", "1"); self.x("mousemove", "993", "30"); self.x("mouseup", "1")
+        self.until(lambda: self.log.read_text().count("strap-ask \n") == 1)
+
+    def test_an_initiative_is_picked_up_by_a_drop_or_by_its_key(self):
+        self.initiatives()
+        d = json.loads(self.store.read_text())
+        for it, folder in zip(d["items"], ("/srv/seeds", "", "", "/srv/garden")):
+            it["project"] = folder
+        d["items"][3]["handoff"] = "/srv/garden/HANDOFF.md"
+        self.store.write_text(json.dumps(d))
+        # All, then Garden with s1 and s4, then Hiking, then Running, which has none.
+        tags = {}
+        self.x("mousemove", "990", "28", "mousedown", "1")
+        for x in range(960, 20, -12):
+            self.x("mousemove", str(x), "66"); time.sleep(0.02)
+            t = self.state()["tag"].split(" | ")
+            tags.setdefault(t[1], (x, t))
+        self.assertIn("All is every initiative. Drop it on one", tags)
+        self.assertIn("Nothing open in Running", tags)
+        # One card in each folder: the front one's wins, as `strap show i1` has it.
+        self.assertEqual(tags["Garden"][1], ["PICK UP THIS INITIATIVE", "Garden", "/srv/seeds", "2 cards, 1 handoff"])
+        told = subprocess.run([str(REPO / "bin/strap"), "show", "i1", "--json"], env=self.env, capture_output=True, text=True).stdout
+        self.assertEqual(json.loads(told)["project"], "/srv/seeds")
+        self.x("mousemove", str(tags["Garden"][0]), "66"); time.sleep(0.1); self.x("mouseup", "1")
+        self.until(lambda: self.picked() == ["i1"])
+        self.press("0", "Up", "a")
+        self.assertIn("A picks up one", self.state()["said"])
+        self.press("Right", "Right", "a")
+        self.until(lambda: self.picked() == ["i1", "i2"])
+        self.assertIn("Nothing open in Running", self.press("Right", "a")["said"])
 
     def test_delete_turns_a_card_down_tells_the_agent_and_u_takes_it_back(self):
         s = self.press("3", "Delete")

@@ -32,6 +32,24 @@ The page is the agent's job, so it builds it. Agreeing the days is yours, so tha
 
 A card says why it matters and what done looks like. It can have steps, a date, a day to start, someone who is waiting, a priority and a difficulty. One due by tomorrow goes to the front. One that starts next week waits at the end, dimmed, until its day. What nobody told the agent shows as "no date" or "not rated".
 
+## The agent button
+
+The AG button at the top is the only one that opens an agent. Click it, say what you want on the list, and an agent writes the card.
+
+Or drag it onto something. The agent opens in the right folder, reads the right handoff and starts:
+
+| Drop it on | The agent gets |
+|---|---|
+| a step | that step, with its card's folder and handoff unless it has its own |
+| a card, or anywhere in the open card | that card, its folder and its handoff |
+| an initiative | every open card in it with its handoff, in the folder most of them share. It starts on the first it can move, and asks before the next |
+
+![The agent button held over a step, which is lit, with a tag naming the folder and the handoff](docs/img/pickup.png)
+
+A tag beside the pointer says what it will pick up, where it opens and what it reads, before you let go. Wait over an initiative to see its cards, or over a card to see its steps. **Esc** puts the button back.
+
+## Initiatives
+
 Above the cards are your **initiatives**: what you are about. A project is a folder; an initiative is why the folder exists. Pick one to see only its cards.
 
 ## What keeps it short
@@ -57,7 +75,7 @@ The whole strap runs without a mouse. **F1** lists every key, and typing there f
 | Delete | not doing this |
 | Ctrl ← → | move the lit card, step or initiative. A mouse can pull cards too |
 | Enter | read the lit file, or the main file of what is lit |
-| A | **pickup**: an agent opens in the card's project folder, reads its handoff and starts |
+| A | **pickup**: what dropping the agent button on the lit initiative, card or step does |
 | Shift+A, + | **new**: an agent to add a card |
 | Q | **ask**: an agent that knows this card and waits for your question |
 
@@ -84,7 +102,7 @@ strap take s1 --by claude      # one agent picks an answer up; a second is refus
 strap lint                     # dead files, dates that are only in the words
 ```
 
-Every button that opens an agent wears the same sign, an A and a G that share a leg. They start `claude`, in [Terminal Delight](https://github.com/parker-brown-family/terminal-delight) when it is running on workspace 1 (`STRAP_WORKSPACE` names another) and in your terminal when it isn't. They pass the card with a Claude Code option, so other agents won't work there yet. **Pickup** is the only one that starts work before you type: your press is its go, for that card and nothing wider. `/strap` itself works in any agent that reads skills.
+Every agent the strap opens starts `claude`, in [Terminal Delight](https://github.com/parker-brown-family/terminal-delight) when it is running on workspace 1 (`STRAP_WORKSPACE` names another) and in your terminal when it isn't. The card goes in with a Claude Code option, so other agents won't work there yet. A **pickup** is the only one that starts work before you type: the drop is its go, for what you dropped it on and nothing wider. `/strap` itself works in any agent that reads skills.
 
 ## What it touches
 

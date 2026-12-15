@@ -164,12 +164,136 @@ FloatingWindow {
     say("Opening an agent to pick up: " + x.title)
   }
   function pickupLit() {
+    if (at === "inis" && ini.id) return pickupInitiative(ini)
+    if (at === "inis") return say("A picks up one initiative, card or step; → goes to the first initiative")
     if (!item) return
-    if (at === "inis") return say("A picks up a card or a step; ↓ goes to the cards")
     var x = at === "steps" ? step : item
     if (shut(x)) return say("Already closed. Space reopens it")
     pickup(x)
   }
+  function pickupInitiative(x) {
+    if (!openIn(x).length) return say("Nothing open in " + x.name + " to pick up")
+    service.pickup(x.id)
+    say("Opening an agent to pick up: " + x.name)
+  }
+  function openIn(x) { return allItems.filter(function(it) { return it.initiative === x.id && !shut(it) }) }
+
+  // ---- the agent button, dragged: what it is dropped on is what gets picked up ----
+  // Everything is worked out again from where the pointer is, never kept from an
+  // earlier move: the list can be rebuilt by an agent in the middle of a drag.
+  property bool dragging: false
+  property point dragAt
+  // What a drop here would pick up: { id, level, x }, or why it would not: { no }.
+  property var drop: null
+  readonly property string dropId: dragging && drop && drop.id ? drop.id : ""
+  function dragTo(x, y) {
+    dragAt = Qt.point(x, y)
+    if (!dragging) { dragging = true; said = "" }
+    look()
+  }
+  function look() {
+    var was = drop && drop.over, now = under(dragAt.x, dragAt.y)
+    drop = now
+    if ((now && now.over) !== was) dwell.restart()
+  }
+  function dragEnd() {
+    look()
+    var d = drop
+    dragStop()
+    if (!d) return say("Nothing picked up. Drop it on an initiative, a card or a step")
+    if (d.no) return say(d.no)
+    if (d.level === "initiative") pickupInitiative(d.x); else pickup(d.x)
+  }
+  function dragStop() { dragging = false; drop = null; dwell.stop() }
+  function holds(box, x, y) {
+    if (!box || !box.visible) return false
+    var p = stage.mapToItem(box, x, y)
+    return p.x >= 0 && p.y >= 0 && p.x < box.width && p.y < box.height
+  }
+  function boxAt(view, x, y) {
+    var p = stage.mapToItem(view.contentItem, x, y), it = view.itemAt(p.x, p.y)
+    return it && holds(view, x, y) && holds(it.box, x, y) ? it : null
+  }
+  function aim(level, x) { return shut(x) ? { over: x.id, no: "Already closed: " + x.title } : { over: x.id, id: x.id, level: level, x: x } }
+  function under(x, y) {
+    var it = initiatives.length > 1 ? boxAt(iniStrip, x, y) : null
+    if (it) return !it.modelData.id ? { over: "all", no: "All is every initiative. Drop it on one" }
+      : !openIn(it.modelData).length ? { over: it.modelData.id, no: "Nothing open in " + it.modelData.name }
+      : { over: it.modelData.id, id: it.modelData.id, level: "initiative", x: it.modelData }
+    if ((it = boxAt(belt, x, y))) return aim("card", it.modelData)
+    if (!item || !holds(pane, x, y)) return null
+    // The open card's own pane is the card, except where a step shows.
+    if (holds(paneScroll, x, y)) {
+      if (step && (it = boxAt(stepStrip, x, y))) return aim("step", it.modelData)
+      if (step && holds(stepDetail, x, y)) return aim("step", step)
+      for (var i = 0; i < fileRows.count; i++)
+        if (files[i] && files[i].from && holds(fileRows.itemAt(i), x, y)) return aim("step", step)
+    }
+    return aim("card", item)
+  }
+  // Held still over an initiative it opens its cards; over a card, its steps. So
+  // one drag reaches a step of any card.
+  Timer {
+    id: dwell
+    interval: 650
+    onTriggered: {
+      var d = win.drop, i
+      if (!win.dragging || !d || !d.over) return
+      if (d.over === "all" || d.over[0] === "i") {
+        for (i = 0; i < win.initiatives.length; i++) if (win.initiatives[i].id === (d.over === "all" ? "" : d.over) && i !== win.iniAt) return win.pickInitiative(i, false)
+      } else for (i = 0; i < win.items.length; i++) if (win.items[i].id === d.over && i !== win.current) return win.select(i)
+    }
+  }
+  // Near either end of a row, the row runs on; near the foot or the head of the pane, so does it.
+  Timer {
+    interval: 16; repeat: true; running: win.dragging
+    onTriggered: {
+      var x = win.dragAt.x, y = win.dragAt.y, strips = [iniStrip, belt, stepStrip], edge = 44, before
+      for (var i = 0; i < strips.length; i++) {
+        var v = strips[i]
+        if (!v.visible || !v.parent.visible || !win.holds(v, x, y) || (v === stepStrip && !win.holds(paneScroll, x, y))) continue
+        before = v.contentX
+        var px = stage.mapToItem(v, x, y).x, by = px < edge ? px - edge : px > v.width - edge ? px - v.width + edge : 0
+        if (by) win.runTo(v, v.contentX + by / 4)
+        if (v.contentX !== before) return win.look()
+      }
+      if (!win.holds(paneScroll, x, y)) return
+      var py = stage.mapToItem(paneScroll, x, y).y, dy = py < edge ? py - edge : py > paneScroll.height - edge ? py - paneScroll.height + edge : 0
+      before = paneScroll.contentY
+      if (dy) win.scrollTo(before + dy / 5)
+      if (paneScroll.contentY !== before) win.look()
+    }
+  }
+  // Said before you let go: where the agent will open and what it will read.
+  // For an initiative, as initiative_folder in bin/strap has it.
+  function folderOf(x) {
+    var n = {}, best = ""
+    openIn(x).forEach(function(it) { if (it.project) n[it.project] = (n[it.project] || 0) + 1 })
+    openIn(x).forEach(function(it) { if (it.project && (!best || n[it.project] > n[best])) best = it.project })
+    return best
+  }
+  function cardOf(x) {
+    var id = x.id.split(".")[0]
+    for (var i = 0; i < allItems.length; i++) if (allItems[i].id === id) return allItems[i]
+    return x
+  }
+  readonly property var tag: {
+    if (!drop) return { head: "PICK UP", title: "Drop it on an initiative, a card or a step", lines: [] }
+    if (drop.no) return { head: "", title: drop.no, lines: [] }
+    var x = drop.x, top = drop.level === "initiative", folder, reads
+    if (top) {
+      var cards = openIn(x), n = cards.filter(function(it) { return it.handoff }).length
+      folder = folderOf(x)
+      reads = cards.length === 1 ? (n ? "its one card's handoff" : "its one card, no handoff yet") : cards.length + " cards" + (n === cards.length ? " and their handoffs" : ", " + n + (n === 1 ? " handoff" : " handoffs"))
+    } else {
+      folder = x.project || cardOf(x).project
+      var h = x.handoff || cardOf(x).handoff
+      reads = h ? h.replace(/^.*\//, "") : "no handoff yet, only the card"
+    }
+    return { head: "PICK UP THIS " + drop.level.toUpperCase(), title: top ? x.name : x.title,
+      lines: [["opens in", folder ? folder.replace(/^\/home\/[^/]+/, "~") : "the strap's own folder"], ["reads", reads]] }
+  }
+
   function nextYourMove() {
     for (var k = 1; k <= items.length; k++) {
       var i = (current + k) % items.length
@@ -375,11 +499,13 @@ FloatingWindow {
   }
   // A vertical wheel over a sideways strip moves the strip, not the page.
   function wheelX(view, w) {
-    var d = w.angleDelta.y !== 0 ? w.angleDelta.y : w.angleDelta.x
+    runTo(view, view.contentX - (w.angleDelta.y !== 0 ? w.angleDelta.y : w.angleDelta.x))
+    w.accepted = true
+  }
+  function runTo(view, x) {
     var min = view.originX - view.leftMargin
     var max = Math.max(min, view.originX + view.contentWidth + view.rightMargin - view.width)
-    view.contentX = Math.max(min, Math.min(view.contentX - d, max))
-    w.accepted = true
+    view.contentX = Math.max(min, Math.min(x, max))
   }
   function statusWord(s) { return s === "waiting" ? "your move" : s === "doing" ? "in hand" : s === "done" ? "done" : s === "dropped" ? "not doing" : "open" }
 
@@ -408,7 +534,7 @@ FloatingWindow {
   minimumSize: Qt.size(560, 380)
   color: Qt.rgba(bg.r, bg.g, bg.b, 1)
 
-  onVisibleChanged: if (!visible) { helpOpen = false; findOpen = false; if (service) service.shown = false }
+  onVisibleChanged: if (!visible) { dragStop(); helpOpen = false; findOpen = false; if (service) service.shown = false }
 
   Item {
     anchors.fill: parent
@@ -460,7 +586,16 @@ FloatingWindow {
               }
               Pill { visible: Math.abs(win.zoom - 1) > 0.001; label: Math.round(win.zoom * 100) + "%  ·  reset"; onClicked: win.service.setZoom(1) }
               Pill { label: "/  find"; onClicked: win.findOpen = true }
-              Pill { agent: true; label: "new"; onClicked: win.askNew() }
+              // A click asks for a new card; a drag picks up what it is dropped on.
+              Pill {
+                id: agentPill
+                agent: true; strong: true; label: "new"; grabs: true
+                opacity: win.dragging ? 0.35 : 1
+                onClicked: win.askNew()
+                onPulled: function(x, y) { var p = agentPill.mapToItem(stage, x, y); win.dragTo(p.x, p.y) }
+                onLetGo: if (win.dragging) win.dragEnd()
+                onLost: win.dragStop()
+              }
             }
 
             // ---- what you are about: one chip each, and the belt below shows its cards ----
@@ -483,7 +618,8 @@ FloatingWindow {
                   required property var modelData
                   required property int index
                   readonly property bool picked: index === win.iniAt
-                  readonly property bool lit: picked && win.at === "inis"
+                  readonly property bool lit: win.dragging ? win.dropId === modelData.id && modelData.id !== "" : picked && win.at === "inis"
+                  readonly property Item box: iniChip
                   readonly property var cards: win.allItems.filter(function(it) { return !win.shut(it) && (modelData.id === "" || it.initiative === modelData.id) })
                   readonly property bool soon: cards.some(win.dueSoon)
                   width: iniChip.width; height: iniStrip.height
@@ -494,7 +630,7 @@ FloatingWindow {
                     width: iniRow.implicitWidth + 22; height: 28; radius: 5
                     color: lit ? win.mix(win.paneFill, win.hot, 0.34) : picked ? win.paneFill : "transparent"
                     border.width: lit ? 2 : 1; border.color: lit ? win.phosphor : picked ? win.phosphorFaint : win.line
-                    opacity: picked ? 1 : win.at === "inis" ? win.backNear + 0.15 : win.backNear
+                    opacity: picked || lit ? 1 : win.dragging ? (cards.length && modelData.id ? 0.9 : 0.35) : win.at === "inis" ? win.backNear + 0.15 : win.backNear
                     Dim on opacity {}
                     // "All" is nobody's parent: only a picked initiative glows faintly above its cards.
                     Glow { lit: iniSlot.lit; kin: iniSlot.picked && modelData.id !== "" }
@@ -543,7 +679,8 @@ FloatingWindow {
                   required property var modelData
                   required property int index
                   readonly property bool on: index === win.current
-                  readonly property bool lit: on && win.at === "belt"
+                  readonly property bool lit: win.dragging ? win.dropId === modelData.id : on && win.at === "belt"
+                  readonly property Item box: cardBox
                   readonly property int nSteps: modelData.steps ? modelData.steps.length : 0
                   width: 214; height: belt.height
                   z: cardMouse.drag.active ? 2 : on ? 1 : 0
@@ -557,7 +694,7 @@ FloatingWindow {
                   Gradient { id: litCard; GradientStop { position: 0; color: win.mix(win.paneFill, win.hot, 0.34) } GradientStop { position: 0.9; color: win.paneFill } }
                   border.width: lit ? 2 : 1
                   border.color: lit ? win.phosphor : on ? win.phosphorFaint : win.line
-                  opacity: on ? 1 : win.shut(modelData) || win.later(modelData) ? 0.35 : win.at === "belt" ? win.backNear : win.backFar
+                  opacity: on || lit ? 1 : win.shut(modelData) || win.later(modelData) ? 0.35 : win.dragging ? 0.9 : win.at === "belt" ? win.backNear : win.backFar
                   Dim on opacity {}
                   Glow { lit: slot.lit; kin: slot.on }
                   // The open card's bottom corners are square, so it runs into the pane.
@@ -638,6 +775,7 @@ FloatingWindow {
 
         // ---- the pane: the open item, raised, hanging under the band ----
         Rectangle {
+          id: pane
           Layout.fillWidth: true
           Layout.fillHeight: true
           Layout.leftMargin: 14
@@ -677,8 +815,6 @@ FloatingWindow {
               RowLayout {
                 Layout.fillWidth: true
                 Text { Layout.fillWidth: true; text: win.item ? win.item.title : ""; textFormat: Text.PlainText; color: win.ink; font.family: win.family; font.pixelSize: 20; font.bold: true; wrapMode: Text.Wrap }
-                Pill { visible: !!win.item && !win.shut(win.item); agent: true; label: "pickup"; strong: true; onClicked: win.pickup(win.item) }
-                Pill { agent: true; label: "ask"; onClicked: win.service.ask(win.item.id) }
                 Pill { visible: !!win.item && !win.shut(win.item); label: "not doing this"; onClicked: { win.zone = "belt"; win.refuseLit() } }
                 // An item with open steps is not closed by one click: its steps
                 // would vanish from the count while still undone.
@@ -727,7 +863,8 @@ FloatingWindow {
                      readonly property bool done: win.shut(modelData)
                      readonly property bool dropped: modelData.status === "dropped"
                      readonly property bool picked: win.step !== null && modelData.id === win.step.id
-                     readonly property bool lit: picked && win.at === "steps"
+                     readonly property bool lit: win.dragging ? win.dropId === modelData.id : picked && win.at === "steps"
+                     readonly property Item box: chip
                      readonly property int nFiles: modelData.artifacts.length
                      width: chip.width; height: stepStrip.height
                      z: picked ? 1 : 0
@@ -737,7 +874,7 @@ FloatingWindow {
                       width: Math.min(300, stepRow.implicitWidth + 20); height: 34; radius: 17
                       color: lit ? win.mix(win.paneFill, win.hot, 0.24) : picked ? win.paneFill : win.mix(win.trayFill, win.ink, done ? 0.02 : 0.06)
                       border.width: lit ? 2 : 1; border.color: lit ? win.phosphor : picked && win.at === "files" ? win.phosphorFaint : picked ? win.tint(win.hot, 0.5) : win.line
-                      opacity: picked ? 1 : win.at === "steps" ? win.backNear : win.backFar
+                      opacity: picked || lit ? 1 : win.dragging ? (done ? 0.35 : 0.9) : win.at === "steps" ? win.backNear : win.backFar
                       Dim on opacity {}
                       Glow { lit: stepSlot.lit; kin: stepSlot.picked && win.at === "files" }
                       MouseArea { anchors.fill: parent; onClicked: win.lightStep(index) }
@@ -759,6 +896,7 @@ FloatingWindow {
                 }
                 // The picked step's own reason and finish line.
                 Rectangle {
+                  id: stepDetail
                   visible: !!win.step
                   Layout.fillWidth: true
                   implicitHeight: stepBox.implicitHeight + 20
@@ -810,10 +948,41 @@ FloatingWindow {
           spacing: 12
           Text {
             Layout.fillWidth: true
-            text: win.said || win.footLine
+            text: win.said || (win.dragging ? "Let go to pick it up   ·   Wait over an initiative or a card to open it   ·   Esc  put it back" : agentPill.hovered ? "Click for a new card, or drag it onto an initiative, a card or a step to pick that up" : win.footLine)
             textFormat: Text.PlainText; color: win.said ? win.hot : win.dim; font.family: win.family; font.pixelSize: 11; elide: Text.ElideRight
           }
           Pill { label: "F1  all keys"; onClicked: win.helpOpen = true }
+        }
+      }
+
+      // The agent in your hand: its sign at the pointer, and what it would take up.
+      Rectangle {
+        id: hand
+        readonly property bool sure: win.dropId !== ""
+        visible: win.dragging
+        width: 340; height: handCol.implicitHeight + 22; radius: 10
+        // Beside the pointer, and on its other side where the window ends.
+        x: win.dragAt.x + 18 + width > stage.width - 8 ? Math.max(8, win.dragAt.x - 18 - width) : win.dragAt.x + 18
+        y: win.dragAt.y + 18 + height > stage.height - 8 ? Math.max(8, win.dragAt.y - 18 - height) : win.dragAt.y + 18
+        color: win.mix(win.bg, win.hot, sure ? 0.16 : 0.04)
+        border.width: sure ? 2 : 1; border.color: sure ? win.phosphor : win.tint(win.ink, 0.3)
+        Glow { lit: hand.sure; kin: true }
+        AgentMark { id: handMark; anchors { left: parent.left; top: parent.top; leftMargin: 22; topMargin: 19 } scale: 2; transformOrigin: Item.TopLeft; opacity: hand.sure ? 1 : 0.5 }
+        Column {
+          id: handCol
+          anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: 80; rightMargin: 14; topMargin: 11 }
+          spacing: 3
+          Text { visible: text !== ""; text: win.tag.head; textFormat: Text.PlainText; color: win.hot; font.family: win.family; font.pixelSize: 10; font.letterSpacing: 1.4; font.bold: true }
+          Text { width: parent.width; text: win.tag.title; textFormat: Text.PlainText; color: win.ink; font.family: win.family; font.pixelSize: 13; font.bold: hand.sure; wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight }
+          Repeater {
+            model: win.tag.lines
+            delegate: Row {
+              required property var modelData
+              spacing: 8
+              Text { width: 56; text: modelData[0]; textFormat: Text.PlainText; color: win.dim; font.family: win.family; font.pixelSize: 11 }
+              Text { width: handCol.width - 64; text: modelData[1]; textFormat: Text.PlainText; color: win.ink; font.family: win.family; font.pixelSize: 11; elide: modelData[0] === "opens in" ? Text.ElideLeft : Text.ElideRight }
+            }
+          }
         }
       }
 
@@ -839,7 +1008,7 @@ FloatingWindow {
   }
 
   readonly property string footLine: {
-    if (at === "inis") return "←  →  initiative   ·   ↓  its cards   ·   Ctrl ← →  move it   ·   Shift+A  an agent to add to " + (ini.id ? ini.name : "the strap")
+    if (at === "inis") return "←  →  initiative   ·   ↓  its cards   ·   Ctrl ← →  move it" + (ini.id ? "   ·   A  pickup" : "") + "   ·   Shift+A  an agent to add to " + (ini.id ? ini.name : "the strap")
     if (!item) return "Shift+A  open an agent to add a card   ·   Esc  hide"
     var out = ["←  →  " + (at === "belt" || !step ? "card" : "step")]
     if (at === "belt") {
@@ -966,7 +1135,13 @@ FloatingWindow {
     property bool agent: false
     property bool strong: false
     property bool quiet: false
+    // Can be dragged off its place: pulled while it is, letGo at the end.
+    property bool grabs: false
+    readonly property bool hovered: pillMouse.containsMouse
     signal clicked()
+    signal pulled(real x, real y)
+    signal letGo()
+    signal lost()
     implicitWidth: pillRow.implicitWidth + 24
     implicitHeight: 28
     radius: 14
@@ -981,7 +1156,27 @@ FloatingWindow {
       AgentMark { visible: pill.agent; anchors.verticalCenter: parent.verticalCenter; filled: pill.strong }
       Text { anchors.verticalCenter: parent.verticalCenter; text: pill.label; textFormat: Text.PlainText; color: pill.strong ? win.bg : win.ink; font.family: win.family; font.pixelSize: 12; font.bold: pill.strong }
     }
-    MouseArea { id: pillMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: pill.quiet ? Qt.ArrowCursor : Qt.PointingHandCursor; onClicked: pill.clicked() }
+    MouseArea {
+      id: pillMouse
+      property point from
+      property bool away: false
+      anchors.fill: parent
+      hoverEnabled: true
+      preventStealing: pill.grabs
+      cursorShape: pill.quiet ? Qt.ArrowCursor : pill.grabs ? (pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor) : Qt.PointingHandCursor
+      onPressed: function(m) { from = Qt.point(m.x, m.y); away = false }
+      onPositionChanged: function(m) {
+        if (!pill.grabs || !pressed) return
+        if (!away && Math.abs(m.x - from.x) + Math.abs(m.y - from.y) < 10) return
+        // Put back with Esc, it stays back until the button is pressed again.
+        if (away && !win.dragging) return
+        away = true
+        pill.pulled(m.x, m.y)
+      }
+      onReleased: if (away) pill.letGo()
+      onCanceled: { away = false; pill.lost() }
+      onClicked: if (!away) pill.clicked()
+    }
   }
 
   component ArtifactRow: Rectangle {
