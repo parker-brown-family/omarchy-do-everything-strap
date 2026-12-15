@@ -937,22 +937,17 @@ FloatingWindow {
     Text { Layout.fillWidth: true; text: body; textFormat: Text.PlainText; color: loud ? win.bad : win.ink; font.bold: loud; font.family: win.family; font.pixelSize: 14; wrapMode: Text.Wrap; lineHeight: 1.25 }
   }
 
-  // The sign for an agent, on every button that opens one: a prompt's caret
-  // turned up to make an A, with the cursor for its crossbar.
+  // The sign for an agent, on every button that opens one: an A whose line
+  // turns in at the foot to make a G. docs/img/agent.svg is the same shape.
   component AgentMark: Shape {
     id: mark
     property color ink: win.ink
-    property color cursor: win.hot
-    implicitWidth: 13; implicitHeight: 13
+    implicitWidth: 14.4; implicitHeight: 14
     preferredRendererType: Shape.CurveRenderer
     ShapePath {
-      strokeColor: mark.ink; strokeWidth: 2; fillColor: "transparent"
-      capStyle: ShapePath.RoundCap; joinStyle: ShapePath.RoundJoin
-      startX: 1.2; startY: 12
-      PathLine { x: 6.5; y: 1.2 }
-      PathLine { x: 11.8; y: 12 }
+      strokeWidth: -1; fillColor: mark.ink
+      PathSvg { path: "M8.31 5.97 L7.24 4.17 L3.29 11.98 L11.01 11.98 L9.51 9.15 L7.97 9.15 L7.97 7.14 L10.73 7.14 L14.35 14 L0 14 L7.09 0 L10.05 4.93 Z" }
     }
-    Rectangle { x: 4.6; y: 8; width: 3.8; height: 4; color: mark.cursor }
   }
 
   component Pill: Rectangle {
@@ -973,7 +968,7 @@ FloatingWindow {
       id: pillRow
       anchors.centerIn: parent
       spacing: 7
-      AgentMark { visible: pill.agent; anchors.verticalCenter: parent.verticalCenter; ink: pill.strong ? win.bg : win.ink; cursor: pill.strong ? win.bg : win.hot }
+      AgentMark { visible: pill.agent; anchors.verticalCenter: parent.verticalCenter; ink: pill.strong ? win.bg : win.ink }
       Text { anchors.verticalCenter: parent.verticalCenter; text: pill.label; textFormat: Text.PlainText; color: pill.strong ? win.bg : win.ink; font.family: win.family; font.pixelSize: 12; font.bold: pill.strong }
     }
     MouseArea { id: pillMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: pill.quiet ? Qt.ArrowCursor : Qt.PointingHandCursor; onClicked: pill.clicked() }
