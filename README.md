@@ -1,101 +1,119 @@
 # Do Everything Strap
 
-Your agents can do a lot. This is the list of what they can't: the form to sign, the price to pick, the tile to look at.
+**Your agents can do almost everything. This is the list of what still needs you:** a form to sign, a price to pick, a deposit to pay.
 
-It is an [Omarchy](https://omarchy.org) shell plugin. Agents put cards on it, each with the files you need to act. You never type a card. You tick it, move it, or say no, and the agent that asked hears your answer the next time it starts in that project.
+![The agent button is dragged onto a card, and an agent opens beside the strap and starts on it](docs/img/drop.webp)
 
-![A card with three steps, one done, and the files for the step that is lit](docs/img/strap.png)
+Agents hang those jobs here, each with the files you need to do it. You do your part and tick it, and the agent that asked hears back. When a job turns out to be agent work after all, drop the **AG** button on it: your agent opens in the right folder, reads where things stand and starts.
+
+It is a plugin for [Omarchy](https://omarchy.org), [listed in the marketplace](https://plugins.omarchy.org/plugin.html?id=brownfamilysports.strap).
 
 ## Install
 
-Needs Omarchy 4 and Python 3, which it already has. Everything else is optional: a coding agent chosen in Omarchy (`omarchy default agent`) for the buttons that open one, and [ripdrag](https://github.com/nik012003/ripdrag) for dragging a file out.
+**1. Add the plugin.** It needs Omarchy 4, and nothing else.
 
 ```bash
 omarchy plugin add https://github.com/parker-brown-family/omarchy-do-everything-strap --enable
 ```
 
-Then say this to your agent:
+A clipboard appears in your bar. Click it to open the strap, which is empty until your agents know about it.
 
-> Read ~/.config/omarchy/plugins/brownfamilysports.strap/skill/setup.md and set the strap up for me.
+**2. Tell your agent.** Paste this to Claude Code, Codex or whichever one you use:
 
-It links the `strap` command and the `/strap` skill, looks at how you already work, and asks you one round of questions: what you are about, where other things go, what is always yours. It offers to bind a key and to add a hook that tells Claude Code what you ticked, and does either only if you say yes.
+```text
+Read ~/.config/omarchy/plugins/brownfamilysports.strap/skill/setup.md and set the strap up for me.
+```
 
-Your answers go in `~/.config/strap/preferences.md`, on your machine. The skill reads that file first, and it wins wherever the two disagree. So the skill updates with the plugin, and what you taught it stays yours. When you correct a card, the agent adds a line there.
+It links the `strap` command and the `/strap` skill, then asks you one round of questions: what you are about, where other things go, what is always yours. It also offers to open the strap with a key such as **Super+D**, and to tell Claude Code what you ticked whenever it starts. It does either only if you say yes.
 
-## Use
-
-Type `/strap` and whatever is in your head:
+**3. Say what's in your head.**
 
 > /strap just got off the phone with a friend, we're planning a climbing trip after Easter, build us a page for it
 
-The page is the agent's job, so it builds it. Agreeing the days is yours, so that becomes a card, due before Easter, with the page attached.
+The page is agent work, so the agent builds it. Agreeing the dates is yours, so that becomes a card, due before Easter, with the page attached.
 
-A card says why it matters and what done looks like. It can have steps, a date, a day to start, someone who is waiting, a priority and a difficulty. One due by tomorrow goes to the front. One that starts next week waits at the end, dimmed, until its day. What nobody told the agent shows as "no date" or "not rated".
+To update later, run `omarchy plugin update brownfamilysports.strap`.
 
-## The agent button
+## Work through it
 
-The AG button at the top is the only one that opens an agent. Click it, say what you want on the list, and an agent writes the card.
+![A card with three steps, one done, and the files for the step that is lit](docs/img/strap.png)
 
-Or drag it onto something. Your agent pops up in the right folder, reads the right handoff and starts. Nothing asks if you are sure:
+Every card says why it matters and what done looks like. It can have steps, files, a due date and someone who is waiting on you. Whatever is due by tomorrow comes first, and a card for next week stays dimmed at the end until its day.
 
-| Drop it on | The agent gets |
+Press **Enter** to read a file. It opens floating over the strap, so your tiles stay where they are. Press **Space** to tick the card, or **Delete** to say you're not doing it. The agent hears either answer the next time it starts in that project.
+
+The row at the top holds your **initiatives**, the things you are about, such as the garden, the band or the day job. Pick one to see only its cards. The whole window wears your Omarchy theme.
+
+## Drop an agent on it
+
+![The letters AG held over a step, with a thread of light to a note naming the folder and the handoff](docs/img/pickup.png)
+
+Pick up the **AG** button and the letters become your pointer. Before you let go, a note shows which folder the agent will open in and what it will read first.
+
+| Drop it on | The agent picks up |
 |---|---|
-| a step | that step, with its card's folder and handoff unless it has its own |
-| a card, or anywhere in the open card | that card, its folder and its handoff |
-| an initiative | every open card in it with its handoff, in the folder most of them share. It starts on the first it can move, and asks before the next |
+| a step | that step |
+| a card | the whole card |
+| an initiative | its cards, one at a time. It asks before each new one |
 
-![The letters AG held over a step, which is lit, and a thread of light from its corner to a note naming the folder and the handoff](docs/img/pickup.png)
+Click the button instead, and an agent asks what you want on the list and writes the card for you.
 
-The letters come off the button and become your pointer. Over something you can drop on, a thread of light ties its corner to a note that says where the agent opens and what it reads, before you let go. Wait over an initiative to see its cards, or over a card to see its steps. **Esc** puts the button back.
+It opens the agent you chose in Omarchy, in your own terminal. To pick a different one just for the strap, put its Omarchy name in `~/.config/strap/agent`.
 
-It opens the agent you chose in Omarchy, the way Omarchy opens it: Claude Code, Codex, OpenCode or any other on its list. If you haven't chosen one, Omarchy's agents panel opens so you can. To give the strap an agent of its own, write its Omarchy name in `~/.config/strap/agent`. Kimi and Crush do a pickup in one go and close. Freebuff and DeepSeek Harness take no first message, so Omarchy puts it on your clipboard to paste.
+## It stays short
 
-## Initiatives
+A list that agents can write to fills up fast, so the strap turns a card away when:
 
-Above the cards are your **initiatives**: what you are about. A project is a folder; an initiative is why the folder exists. Pick one to see only its cards.
-
-## What keeps it short
-
-A list that agents can write to fills up. So `strap add` turns a card away when:
-
-- it has no handoff: a Markdown file saying where the work stands, for an agent that was never there;
-- it has no reason to be there. Every card quotes you asking for it, or says why no agent can do it, and you see which;
-- it is nearly a copy of one already open;
-- three cards you never asked for already wait from the same folder.
+- it doesn't quote you asking for it, or say why no agent can do it;
+- it has no handoff, the note that lets another agent pick the work up cold;
+- it nearly copies a card that is already open;
+- three cards you never asked for are already waiting from the same folder.
 
 ## Keys
 
-The whole strap runs without a mouse. **F1** lists every key, and typing there filters them.
+You never need the mouse. **F1** lists every key, and you can type there to search them.
 
 | Key | Does |
 |---|---|
-| ← → | along the row you are in: initiatives, cards or steps (**Shift** moves the card from anywhere) |
-| ↓ ↑ | the next section: initiatives, cards, steps, files |
-| [ ] | the initiative before or after, from anywhere; **0** shows all the cards |
-| / | find anything, ticked cards too. **Enter** goes to the result, **Ctrl+Enter** opens its document |
-| Space | tick what is lit and go to the next; **U** takes it back |
-| Delete | not doing this |
-| Ctrl ← → | move the lit card, step or initiative. A mouse can pull cards too |
-| Enter | read the lit file, or the main file of what is lit |
-| A | **pickup**: what dropping the agent button on the lit initiative, card or step does |
-| Shift+A, + | **new**: an agent to add a card |
-| Q | **ask**: an agent that knows this card and waits for your question |
+| **← →** | move along the row |
+| **↑ ↓** | change row: initiatives, cards, steps, files |
+| **Space** | tick it, and go to the next. **U** undoes |
+| **Delete** | not doing this |
+| **Enter** | read the file |
+| **/** | find anything, ticked cards too |
+| **A** | an agent picks this up, the same as dropping the button on it |
+| **Q** | ask an agent about this card |
+| **Shift+A** | an agent writes a new card |
+| **Ctrl ← →** | move a card, a step or an initiative |
 
 ![Search, with the result drawn inside its step, its card and its initiative](docs/img/find.png)
 
-To call it from anywhere, in `~/.config/hypr/bindings.lua`:
+To set the key yourself, add this to `~/.config/hypr/bindings.lua`:
 
 ```lua
 o.bind("SUPER + D", "Do Everything Strap", "omarchy-shell strap summon")
 ```
 
-## Files
+## What it touches
 
-A file opens floating over the strap instead of taking a tile. HTML gets a browser window of its own when your browser is a Chromium one. Only document types open; anything else an agent attached can be dragged or its path copied, never run.
+The plugin makes no network requests of its own. It runs as you, like every Omarchy plugin, and it only opens documents: anything else an agent attaches can be dragged or have its path copied, and is never run.
 
-## For agents
+It writes to these places:
 
-`skill/SKILL.md` is what they are told, and `strap --help` lists the commands. The list is one JSON file, `~/.local/state/strap/strap.json`, written only by `strap`.
+| Where | What |
+|---|---|
+| `~/.local/state/strap/` | your list, the window's zoom, handoffs with no home of their own, and the folder a new agent opens in |
+| `~/.local/share/applications/brownfamilysports.strap.desktop` | the launcher entry, so Super+Space finds it |
+| your session's runtime folder | a note for an agent you open. Notes over a day old are cleared when the next is written |
+| `~/.config/strap/` | your answers from setup. They win over the skill, and an update never touches them |
+| `~/.local/bin` and your agents' skill folders | links to the command and the skill, made by setup |
+
+## More
+
+<details>
+<summary><b>For agents, and people who like a terminal</b></summary>
+
+[`skill/SKILL.md`](skill/SKILL.md) is what agents are told, and `strap --help` lists every command. The list is one JSON file that only `strap` writes.
 
 ```bash
 strap add "Pick a price" --by claude --needs-them "It's your money" --why "The page is ready to go live" --done-when "a price is on the page" --handoff handoffs/pricing.md
@@ -104,26 +122,38 @@ strap take s1 --by claude      # one agent picks an answer up; a second is refus
 strap lint                     # dead files, dates that are only in the words
 ```
 
-Agents open through `omarchy-agent`, in your terminal. When [Terminal Delight](https://github.com/parker-brown-family/terminal-delight) is running on workspace 1 (`STRAP_WORKSPACE` names another), they open there instead: the tab is named after the card and the pane after what you dropped on, and from 0.5.6 it opens without asking. It checks with the strap that you really pressed, so an agent that claims you did still gets the question. What the agent needs to know is in a note, and its first message names the note. A **pickup** is the only one that starts work before you type: the drop is its go, for what you dropped it on and nothing wider. `/strap` itself works in any agent that reads skills.
+The list holds up to 500 cards and about 1 MB. After that, finished cards come off before new ones go on.
 
-## What it touches
+</details>
 
-The plugin makes no network requests of its own. It runs as you, like every Omarchy plugin, and writes:
+<details>
+<summary><b>Which agents, and where they open</b></summary>
 
-- `~/.local/state/strap/`: your list, the window's zoom, handoffs an agent had nowhere else to keep, and the folder where **new** opens an agent;
-- `~/.local/share/applications/brownfamilysports.strap.desktop`: so Super+Space finds it;
-- one note for each agent you open on a card, or with **new** while an initiative is picked, in your session's runtime folder. Notes older than a day are cleared when the next is written.
+Any agent on Omarchy's list, opened the way Omarchy opens it. If you haven't chosen one, its agents panel opens so you can. A few behave differently:
 
-Setup links the command and the skill into `~/.local/bin` and your agents' skill folders, and writes your answers to `~/.config/strap/`. The key and the hook are added only if you say yes.
+- Kimi and Crush do a pickup in one go and close. When you press **Q** they open empty, and the message waits on your clipboard to paste.
+- Freebuff and DeepSeek Harness take no first message, so Omarchy puts it on your clipboard.
 
-## Remove
+With [Terminal Delight](https://github.com/parker-brown-family/terminal-delight) 0.5.6 or newer running on workspace 1, the agent opens there at once, as a tab already named after the card. An older one asks you first. `STRAP_WORKSPACE` names another workspace.
+
+</details>
+
+<details>
+<summary><b>Optional extras</b></summary>
+
+[ripdrag](https://github.com/nik012003/ripdrag) lets you drag a card's file straight into an upload box or any other app. HTML pages get a window of their own when your browser is a Chromium one.
+
+</details>
+
+<details>
+<summary><b>Remove it</b></summary>
 
 ```bash
 omarchy plugin remove brownfamilysports.strap
 rm ~/.local/share/applications/brownfamilysports.strap.desktop
 ```
 
-If your agent set the strap up, undo that too. These are links into the plugin, one for each agent you use, and this removes only those:
+If your agent set the strap up, remove its links too. This takes off only the ones that point into the plugin:
 
 ```bash
 for l in ~/.local/bin/strap ~/.claude/skills/strap ~/.codex/skills/strap ~/.agents/skills/strap; do
@@ -131,17 +161,21 @@ for l in ~/.local/bin/strap ~/.claude/skills/strap ~/.codex/skills/strap ~/.agen
 done
 ```
 
-Then take the `Do Everything Strap` line out of `~/.config/hypr/bindings.lua`, and the `strap news` hook out of `~/.claude/settings.json`, if you said yes to them.
+If you said yes to them, take the `Do Everything Strap` line out of `~/.config/hypr/bindings.lua` and the `strap news` hook out of `~/.claude/settings.json`.
 
 Your list stays in `~/.local/state/strap/` and your answers in `~/.config/strap/`. Delete both folders if you are done with them.
 
-## Tests
+</details>
+
+<details>
+<summary><b>Run the tests</b></summary>
 
 ```bash
-python3 -m unittest tests/test_strap.py tests/test_ask.py tests/test_open.py tests/test_skill.py
-python3 -m unittest tests/test_keys.py  # real key presses on a private X display
+python3 -m unittest discover -s tests   # needs Xvfb and xdotool for the real key presses
 tests/reader.sh                         # where an opened file lands, in a private Hyprland
 tests/render.sh STORE.json OUT.png      # the window on a private X display
 ```
 
-MIT licence.
+</details>
+
+The agent in the recording is Claude Code, with its waits cut short. MIT licence.
