@@ -291,6 +291,37 @@ class StrapTest(unittest.TestCase):
         self.assertEqual(self.store()["initiatives"], [])
 
 
+    def test_the_list_stops_at_what_the_window_will_draw(self):
+        self.add("First")
+        d = self.store(); one = d["items"][0]
+        d["items"] = [dict(one, id=f"s{n}", title=f"Job {n}") for n in range(1, 501)]; d["next"] = 501
+        Path(self.env["STRAP_FILE"]).write_text(json.dumps(d))
+        r = self.run_strap("add", "One more", "--why", "w", "--done-when", "d", "--asked", "x", ok=False)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("500 cards", r.stderr)
+        self.assertEqual(len(self.store()["items"]), 500)
+        for n in range(60):
+            self.run_strap("initiative", f"Thing {n}")
+        self.assertIn("60 initiatives", self.run_strap("initiative", "Another", ok=False).stderr)
+        self.assertIn("4000 characters", self.run_strap("artifact", "s1", "Page", "https://x.test/" + "a" * 4000, ok=False).stderr)
+
+    def test_a_full_list_takes_a_tick_and_a_move_but_nothing_new(self):
+        self.add("First")
+        d = self.store(); one = d["items"][0]
+        # 490 cards that come to just under the megabyte, past where adding stops.
+        pad = 2080 - len(json.dumps(one, indent=1))
+        d["items"] = [dict(one, id=f"s{n}", title=f"Job {n}", why="w" * pad) for n in range(1, 491)]; d["next"] = 491
+        f = Path(self.env["STRAP_FILE"]); f.write_text(json.dumps(d, indent=1))
+        self.run_strap("arrange")
+        self.assertTrue(1048576 - 65536 < f.stat().st_size < 1048576, f.stat().st_size)
+        r = self.run_strap("add", "One more", "--why", "w", "--done-when", "d", "--asked", "x", ok=False)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("the list is full", r.stderr)
+        self.run_strap("status", "s3", "done", "--by", "person")
+        self.run_strap("move", "s4", "1")
+        self.assertEqual(self.store()["items"][0]["id"], "s4")
+        self.run_strap("rm", "s3")
+
     def test_a_list_damaged_in_its_structure_is_never_written_over(self):
         self.add("A"); self.add("B"); self.add("step", "--parent", "s1")
         good = self.store()

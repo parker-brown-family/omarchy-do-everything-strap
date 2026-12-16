@@ -78,7 +78,7 @@ strap add "Sign in to the bank again" --by claude --needs-them "The bank sends t
   --handoff ~/code/books/handoffs/HANDOFF-2026-12-15-bank-sign-in.md
 ```
 
-The command refuses a card with neither `--asked` nor `--needs-them`, one with no handoff, a near copy of an open card, a fourth unasked card from one folder, and a card too big to read (4,000 characters in one field, 40 files, 60 steps: attach a file or the folder instead). A refusal means the card is probably wrong. `--asked` is a quotation, and they see it under YOU SAID: never put words in it they didn't say.
+The command refuses a card with neither `--asked` nor `--needs-them`, one with no handoff, a near copy of an open card, a fourth unasked card from one folder, and a card too big to read (4,000 characters in one field, 40 files, 60 steps: attach a file or the folder instead). The list itself stops at 500 cards, 60 initiatives or about 1 MB, and then takes nothing new until finished cards come off with `strap rm s4`; ask before you take off a card another agent made. A refusal means the card is probably wrong. `--asked` is a quotation, and they see it under YOU SAID: never put words in it they didn't say.
 
 ## The handoff: every card has one
 

@@ -20,7 +20,7 @@ ShellRoot {
     function state(): string {
       var w = svc.window
       return JSON.stringify({ shown: svc.shown, focused: w.focused, at: w.at, item: w.item ? w.item.id : "", step: w.step ? w.step.id : "",
-        file: w.files.length ? w.files[w.fileAt].art.label : "", help: w.helpOpen, query: w.helpQuery, top: w.helpFound.length ? w.helpFound[w.helpPick].says : "", hits: w.helpFound.length, said: w.said, ini: w.ini.name, shows: w.items.map(function(i) { return i.id }).join(" "), find: w.findOpen, typed: w.finder.query, hit: w.finder.hit ? w.finder.hit.id : "", found: w.finder.found.map(function(h) { return h.id }).join(" "), counts: svc.openCount + " open, " + svc.waitingCount + " yours, " + svc.laterCount + " later", zoom: svc.zoom, hand: w.dragging, tag: w.dragging ? [w.tag.head, w.tag.title].concat(w.tag.lines.map(function(l) { return l[1] })).join(" | ") : "", trouble: svc.actionError })
+        file: w.files.length ? w.files[w.fileAt].art.label : "", help: w.helpOpen, query: w.helpQuery, top: w.helpFound.length ? w.helpFound[w.helpPick].says : "", hits: w.helpFound.length, said: w.said, ini: w.ini.name, shows: w.items.map(function(i) { return i.id }).join(" "), find: w.findOpen, typed: w.finder.query, hit: w.finder.hit ? w.finder.hit.id : "", found: w.finder.found.map(function(h) { return h.id }).join(" "), counts: svc.openCount + " open, " + svc.waitingCount + " yours, " + svc.laterCount + " later", zoom: svc.zoom, cards: svc.items.length, load: svc.loadError, stamp: svc.lastStamp, text: svc.lastText.length, hand: w.dragging, tag: w.dragging ? [w.tag.head, w.tag.title].concat(w.tag.lines.map(function(l) { return l[1] })).join(" | ") : "", trouble: svc.actionError })
     }
   }
 }
@@ -52,6 +52,8 @@ STORE = [
 @unittest.skipUnless(all(map(shutil.which, ("Xvfb", "quickshell", "xdotool"))) and Path(OMARCHY, "shell/Commons").exists(),
                      "needs Xvfb, quickshell, xdotool and the Omarchy shell")
 class KeysTest(unittest.TestCase):
+    ui = '{"zoom": 1}'
+
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.dir, True)
@@ -75,6 +77,7 @@ class KeysTest(unittest.TestCase):
         (sh / "shell.qml").write_text(SHELL)
         self.store = self.dir / "strap.json"
         self.store.write_text(json.dumps({"version": 1, "next": 9, "items": STORE}))
+        (self.dir / "strap-ui.json").write_text(self.ui)
         env = {k: v for k, v in os.environ.items() if k not in ("WAYLAND_DISPLAY", "DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE")}
         # A high number of our own: never the desktop's display, and tests run
         # side by side do not race for the same low one.
@@ -420,7 +423,9 @@ print(sum(1 for q in v if q >> 24), hash(tuple(v)))"""
         for it, folder in zip(d["items"], ("/srv/seeds", "", "", "/srv/garden")):
             it["project"] = folder
         d["items"][3]["handoff"] = "/srv/garden/HANDOFF.md"
+        was = self.state()["stamp"]
         self.store.write_text(json.dumps(d))
+        self.until(lambda: self.state()["stamp"] not in ("", was))
         # All, then Garden with s1 and s4, then Hiking, then Running, which has none.
         tags = {}
         self.x("mousemove", "990", "28", "mousedown", "1")
@@ -563,6 +568,68 @@ print(sum(1 for q in v if q >> 24), hash(tuple(v)))"""
 
     def test_super_and_alt_chords_are_left_alone(self):
         self.assertEqual(self.lit(self.press("super+Right", "alt+Right", "alt+space")), "s1")
+
+    def swap(self, text):
+        """As bin/strap writes it: a new file, renamed over the old one."""
+        new = self.store.with_suffix(".new"); new.write_text(text); new.replace(self.store)
+
+    def test_a_list_too_big_to_draw_is_refused_and_the_last_good_one_stays(self):
+        def made(**kw):
+            return json.dumps({"version": 1, "next": 9999, "items": STORE, **kw})
+        bad = [
+            (made(pad="x" * 1048576), "over 1 MB"),
+            (made(items=[card(f"s{n}") for n in range(1, 502)]), "501 cards"),
+            (made(items=[card("s1", steps=[step(f"s1.{n}") for n in range(1, 62)])]), "61 steps"),
+            (made(items=[card("s1", artifacts=[art("a")] * 41)]), "41 files"),
+            (made(initiatives=[{"id": f"i{n}", "name": "x"} for n in range(1, 62)]), "61 initiatives"),
+            (made(items=[dict(card("s1"), why="x" * 8001)]), "8001 characters"),
+        ]
+        for text, says in bad:
+            with self.subTest(says):
+                self.swap(text)
+                self.until(lambda: says in self.state()["load"])
+                self.assertEqual(self.state()["shows"], "s1 s2 s3 s4")
+                # Too big is never read at all: what is held is still the good list.
+                if says == "over 1 MB":
+                    self.assertLess(self.state()["text"], 10000)
+                self.swap(made())
+                self.until(lambda: self.state()["load"] == "")
+
+    def test_the_fullest_list_allowed_is_shown_whole(self):
+        one = card("s1")
+        pad = 1048576 // 500 - len(json.dumps(one)) - 12
+        text = json.dumps({"version": 1, "next": 501, "items": [dict(one, id=f"s{n}", why="é" * (pad // 2)) for n in range(1, 501)]}, ensure_ascii=False)
+        self.assertGreater(len(text.encode()), 1000000)
+        self.assertLessEqual(len(text.encode()), 1048576)
+        for n in range(4):
+            self.swap(text + " " * n)
+            self.until(lambda: (self.state()["cards"], self.state()["load"], self.state()["text"]) == (500, "", len(text) + n))
+
+    def test_a_list_that_is_not_a_plain_file_is_never_opened_and_one_that_went_comes_back(self):
+        good = self.store.read_text()
+        self.store.unlink(); os.mkfifo(self.store)
+        self.until(lambda: "Can't read" in self.state()["load"])
+        self.store.unlink()
+        self.until(lambda: (self.state()["load"], self.state()["cards"]) == ("", 0))
+        self.store.symlink_to("/dev/zero")
+        self.until(lambda: "Can't read" in self.state()["load"])
+        self.store.unlink(); self.store.write_text(good)
+        self.until(lambda: (self.state()["load"], self.state()["cards"]) == ("", 4))
+
+    def test_the_same_file_is_read_once_and_a_storm_of_writes_is_not_followed_one_by_one(self):
+        # Every read of the list runs head; the stand-in counts them.
+        reads = self.dir / "reads"; head = self.dir / "bin/head"
+        head.write_text(f'#!/bin/sh\necho x >>"{reads}"\nexec /usr/bin/head "$@"\n'); head.chmod(0o755)
+        count = lambda: len(reads.read_text().split()) if reads.exists() else 0
+        time.sleep(9)
+        self.assertEqual(count(), 0)
+        end, writes = time.time() + 2, 0
+        while time.time() < end:
+            self.swap(json.dumps({"version": 1, "next": 9, "items": STORE, "n": writes})); writes += 1; time.sleep(0.005)
+        self.swap(json.dumps({"version": 1, "next": 9, "items": STORE[:2]}))
+        self.until(lambda: self.state()["cards"] == 2)
+        self.assertGreater(writes, 100)
+        self.assertLessEqual(count(), 12)
 
     def test_size_keys_and_escape(self):
         self.assertAlmostEqual(self.press("ctrl+equal", "ctrl+equal")["zoom"], 1.2)

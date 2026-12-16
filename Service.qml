@@ -43,13 +43,20 @@ Scope {
   FileView {
     id: uiFile
     path: root.uiPath
+    preload: false
     printErrors: false
     atomicWrites: true
-    onLoaded: {
-      try {
-        var z = JSON.parse(text()).zoom
-        if (typeof z === "number" && z >= root.zoomMin && z <= root.zoomMax) root.zoom = z
-      } catch (e) {}
+  }
+  Process {
+    running: true
+    command: ["sh", "-c", '[ -f "$1" ] && exec head -c 200 -- "$1"', "sh", root.uiPath]
+    stdout: StdioCollector {
+      onStreamFinished: {
+        try {
+          var z = JSON.parse(text).zoom
+          if (typeof z === "number" && z >= root.zoomMin && z <= root.zoomMax) root.zoom = z
+        } catch (e) {}
+      }
     }
   }
 
@@ -75,8 +82,10 @@ Scope {
   // The same text again is not news: rebuilding the cards from it would throw
   // the strips back to their left ends every few seconds.
   property string lastText: ""
-  function parse(text) {
-    if (moves.length || (loaded && loadError === "" && text === lastText)) return
+  function parse(text, stamp) {
+    if (moves.length) return
+    lastStamp = stamp
+    if (loaded && loadError === "" && text === lastText) return
     lastText = text
     try {
       var d = JSON.parse(text)
@@ -101,44 +110,92 @@ Scope {
     return out
   }
 
+  // The most this draws, the same as bin/strap lets in. Agents write the file,
+  // and this runs in the bar, so a list past any of these is never mapped or shown.
+  readonly property int mostBytes: 1048576
+  readonly property int mostCards: 500
+  readonly property int mostInitiatives: 60
+  readonly property int mostSteps: 60
+  readonly property int mostFiles: 40
+  // bin/strap stops at 4000 characters; an emoji is one there and two here.
+  readonly property int mostLetters: 8000
+
   // What the window reads without asking, so one bad card can't blank the rest.
   function check(d) {
-    function all(list, words, then) {
+    function all(list, most, what, words, then) {
       if (!Array.isArray(list)) throw "a part of it is not a list"
+      if (list.length > most) throw "it holds " + list.length + " " + what + " in one place, and " + most + " is the most"
       list.forEach(function(x) {
         if (!x || words.some(function(k) { return typeof x[k] !== "string" })) throw "a card or a file in it is incomplete"
+        for (var k in x) if (typeof x[k] === "string" && x[k].length > root.mostLetters) throw "a card or a file in it has " + x[k].length + " characters in one field"
         if (then) then(x)
       })
     }
     function files(x) {
       if (x.handoff !== undefined && typeof x.handoff !== "string") throw "a card's handoff is not a file"
-      all(x.artifacts, ["label"], function(f) { if (typeof (f.path || f.url) !== "string") throw "a file on a card has no address" })
+      all(x.artifacts, mostFiles, "files", ["label"], function(f) { if (typeof (f.path || f.url) !== "string") throw "a file on a card has no address" })
     }
-    all(d && d.items, ["id", "title", "status"], function(x) { files(x); all(x.steps, ["id", "title", "status"], files) })
-    all(d.initiatives || [], ["id", "name"])
+    all(d && d.items, mostCards, "cards", ["id", "title", "status"], function(x) { files(x); all(x.steps, mostSteps, "steps", ["id", "title", "status"], files) })
+    all(d.initiatives || [], mostInitiatives, "initiatives", ["id", "name"])
   }
 
+  // The file is watched here and read below. FileView would load all of it,
+  // whatever its size, so it never loads it.
   FileView {
-    id: store
     path: root.storePath
+    preload: false
     watchChanges: true
     printErrors: false
-    onFileChanged: reload()
-    onLoaded: root.parse(text())
-    onLoadFailed: function(error) {
-      if (error === FileViewError.FileNotFound) {
+    onFileChanged: soon.start()
+  }
+  // However often the file is written, it is read at most four times a second.
+  Timer { id: soon; interval: 250; onTriggered: root.refresh() }
+  // bin/strap replaces the file by rename; if inotify does not rearm on the
+  // new inode the watcher goes quiet, so look again every few seconds too.
+  Timer { interval: 4000; repeat: true; running: true; triggeredOnStart: true; onTriggered: { root.today = root.isoToday(); root.refresh() } }
+
+  // Which version of the file is on screen. The same one is not read again.
+  property string lastStamp: ""
+  property bool readAgain: false
+  function refresh() {
+    if (reader.running) { readAgain = true; return }
+    readAgain = false
+    reader.command = ["sh", "-c", reader.script, "sh", storePath, lastStamp, String(mostBytes)]
+    reader.running = true
+  }
+  Process {
+    id: reader
+    // Prints the stamp, then the file. A size that is refused is never read,
+    // and one that grows while it is read is cut off at the same limit.
+    readonly property string script: 'd=${1%/*}; [ -d "$d" ] && [ ! -x "$d" ] && exit 4\n'
+      + '[ -e "$1" ] || exit 3\n'
+      + '[ -f "$1" ] && [ -r "$1" ] || exit 4\n'
+      + 'size=$(stat -Lc %s -- "$1") && stamp=$(stat -Lc "%d %i %s %y %z" -- "$1") || exit 4\n'
+      + '[ "$stamp" = "$2" ] && exit 5\n'
+      + '[ "$size" -gt "$3" ] && exit 6\n'
+      + 'printf "%s\\n" "$stamp"; exec head -c "$3" -- "$1"'
+    stdout: StdioCollector { id: got }
+    onExited: function(code) {
+      if (root.readAgain) return Qt.callLater(root.refresh)
+      if (code === 0) {
+        var cut = got.text.indexOf("\n")
+        return root.parse(got.text.slice(cut + 1), got.text.slice(0, cut))
+      }
+      if (code === 5) return
+      root.lastStamp = ""
+      if (code === 3) {
         root.items = []
         root.initiatives = []
         root.loadError = ""
+        root.lastText = ""
+      } else if (code === 6) {
+        root.loadError = "The list file is over " + root.mostBytes / 1048576 + " MB, too big to show, so this may be out of date. An agent can take finished cards off with strap rm."
       } else {
-        root.loadError = "Can't read the list file (" + FileViewError.toString(error) + "), so this may be out of date."
+        root.loadError = "Can't read the list file, so this may be out of date."
       }
       root.loaded = true
     }
   }
-  // bin/strap replaces the file by rename; if inotify does not rearm on the
-  // new inode the watcher goes quiet, so read again every few seconds too.
-  Timer { interval: 4000; repeat: true; running: true; onTriggered: { root.today = root.isoToday(); store.reload() } }
 
   // ---- actions: every one is a program, and every failure is shown ----
   Component {
@@ -222,7 +279,8 @@ Scope {
       root.moves = root.moves.slice(1)
       if (root.moves.length) return Qt.callLater(start)
       root.lastText = ""
-      store.reload()
+      root.lastStamp = ""
+      root.refresh()
     }
   }
   function open(art) { job([pluginDir + "/bin/strap-open", art.path || art.url], "", "Couldn't open " + art.label) }

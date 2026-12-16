@@ -93,6 +93,10 @@ def now() -> str:
 
 # More than a card has ever needed, and few enough for the window to draw.
 MOST_FILES, MOST_STEPS, MOST_WORDS = 40, 60, 4000
+MOST_CARDS, MOST_INITIATIVES = 500, 60
+# The window reads no file bigger than this. Adding stops a little short of it, so
+# what is there can always be ticked and moved. Service.qml has the same limits.
+MOST_BYTES, KEPT_FOR_THEM = 1048576, 65536
 
 
 def wrong_with(data) -> str | None:
@@ -143,6 +147,9 @@ def wrong_with(data) -> str | None:
     return None
 
 
+FULL = "it was left as it is. Take finished cards off with strap rm (strap ls --all shows them)"
+
+
 class Store:
     """The store, held under an exclusive lock for the life of the `with`."""
 
@@ -164,12 +171,15 @@ class Store:
             raise StrapError(f"{self.path} is damaged: {bad}; fix or move it, nothing was written")
         return self
 
-    def save(self):
+    def save(self, adding: bool = False):
         arrange(self.data["items"])
+        text = json.dumps(self.data, indent=1, ensure_ascii=False) + "\n"
+        size, was = len(text.encode()), self.path.stat().st_size if self.path.exists() else 0
+        if size > was and size > MOST_BYTES - (KEPT_FOR_THEM if adding else 0):
+            raise StrapError(f"the list is full ({size // 1024} KB), and {FULL}")
         fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=".strap.", suffix=".json")
         with os.fdopen(fd, "w") as f:
-            json.dump(self.data, f, indent=1, ensure_ascii=False)
-            f.write("\n")
+            f.write(text)
         os.chmod(tmp, 0o600)
         os.replace(tmp, self.path)
 
@@ -296,6 +306,8 @@ def cmd_initiative(a, st: Store):
     except StrapError:
         if a.rm or a.rename:
             raise
+        if len(known) >= MOST_INITIATIVES:
+            raise StrapError(f"there are {MOST_INITIATIVES} initiatives, which is the most; take one off with --rm")
         n = st.data.get("next_initiative", 1)
         st.data["next_initiative"] = n + 1
         x = {"id": f"i{n}", "name": name, "created": now()}
@@ -314,7 +326,7 @@ def cmd_initiative(a, st: Store):
             raise StrapError(f"{a.place}: there are {len(known)} places")
         known.remove(x)
         known.insert(a.place - 1, x)
-    st.save()
+    st.save(adding=not a.rm and a.place is None)
     print(f"{x['id']}  {x['name']}" + (" removed" if a.rm else ""))
 
 
@@ -396,6 +408,8 @@ def make_artifact(label: str, target: str, primary: bool = False) -> dict:
         if parsed.netloc not in ("", "localhost"):
             raise StrapError(f"artifact {label!r}: {target} names another host; attach a local path")
         target = urllib.parse.unquote(parsed.path)
+    if max(len(label), len(target)) > MOST_WORDS:
+        raise StrapError(f"artifact {label[:40]!r}: its label and its address hold {MOST_WORDS} characters each. Save the page and attach the file")
     if URL.match(target):
         art = {"label": label, "url": target, "kind": "url"}
     else:
@@ -519,7 +533,7 @@ def cmd_add(a, st: Store):
     if a.project or (not a.parent and here != Path.home()):
         item["project"] = str(here)
     if a.pane:
-        item["pane"] = a.pane
+        item["pane"] = need(a.pane, "--pane", "")
     set_ratings(item, a)
     set_when_and_who(item, a)
     set_initiative(item, a, st)
@@ -537,13 +551,15 @@ def cmd_add(a, st: Store):
         parent.setdefault("steps", []).append(item)
     else:
         belongs(item, a, st)
+        if len(st.data["items"]) >= MOST_CARDS:
+            raise StrapError(f"the strap holds {MOST_CARDS} cards, which is the most, and {FULL}")
         if a.handoff is None:
             raise StrapError(f"missing --handoff. {HANDOFF_HELP}")
         item["id"] = f"s{st.data['next']}"
         set_handoff(item, a)
         st.data["next"] += 1
         st.data["items"].append(item)
-    st.save()
+    st.save(adding=True)
     print(item["id"])
 
 
@@ -564,7 +580,7 @@ def cmd_edit(a, st: Store):
     if not changed:
         raise StrapError("nothing to change; pass --title, --why, --done-when, --project, --handoff, --initiative, --from, --due, --expects, --asked, --needs-them, --priority or --difficulty")
     it["updated"] = now()
-    st.save()
+    st.save(adding=True)
     print(f"{a.id}: {', '.join(changed)}")
 
 
@@ -578,7 +594,7 @@ def cmd_artifact(a, st: Store):
     if len(it["artifacts"]) > MOST_FILES:
         raise StrapError(f"{a.id} has {MOST_FILES} files, which is the most. Attach the folder instead")
     it["updated"] = now()
-    st.save()
+    st.save(adding=True)
     print(f"{a.id}: {art['label']} ({art['kind']})")
 
 
