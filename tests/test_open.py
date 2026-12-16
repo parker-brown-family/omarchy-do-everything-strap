@@ -35,6 +35,10 @@ class SavingUrl(unittest.TestCase):
         self.assertIsNone(self.url(BRIEF + link * 200, SERVES))
         self.assertIsNotNone(self.url(BRIEF + link * 6, SERVES))
 
+    def test_a_page_too_big_to_look_through_opens_from_disk(self):
+        self.assertIsNone(self.url(BRIEF + " " * strap_open.PAGE_BYTES, SERVES))
+        self.assertIsNotNone(self.url(BRIEF + " " * (strap_open.PAGE_BYTES - len(BRIEF)), SERVES))
+
     def test_a_save_service_that_fails_or_is_missing_never_stops_the_page_opening(self):
         self.assertIsNone(self.url(BRIEF, None))
         self.assertIsNone(self.url(BRIEF, "raise SystemExit('no')"))

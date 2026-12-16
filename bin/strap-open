@@ -77,6 +77,8 @@ BRIEF = Path(os.environ.get("STRAP_BRIEF") or Path.home() / ".claude/skills/brie
 
 
 FILE_LINKS = 20
+# A bigger page opens from disk, unread.
+PAGE_BYTES = 32 * 1048576
 
 
 def saving_url(page):
@@ -85,9 +87,13 @@ def saving_url(page):
     straight to files, which a served page is not allowed to follow. A few such
     links are worth losing for saved notes; a checklist of 200 is not."""
     try:
-        text = page.read_text(errors="replace")
+        with page.open("rb") as f:
+            text = f.read(PAGE_BYTES + 1)
     except OSError:
         return None
+    if len(text) > PAGE_BYTES:
+        return None
+    text = text.decode(errors="replace")
     if "<!-- briefing:" not in text or 'id="report-notes"' not in text or not BRIEF.is_file():
         return None
     if len(re.findall(r"""href=["']file:""", text, re.I)) > FILE_LINKS:

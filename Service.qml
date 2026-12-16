@@ -93,10 +93,20 @@ Scope {
       // The file is already in the order to show: bin/strap arranges it.
       items = d.items.map(withHandoff)
       initiatives = d.initiatives || []
+      good = { items: items, initiatives: initiatives }
       loadError = ""
     } catch (e) {
-      loadError = "The list file is damaged, so this may be out of date (" + e + ")."
+      return stale("The list file is damaged, so this may be out of date (" + e + ").")
     }
+    loaded = true
+  }
+  // The list as the file last had it. When the file can't be read, what is on
+  // screen goes back to this, so a tick that was not written doesn't stay ticked.
+  property var good: ({ items: [], initiatives: [] })
+  function stale(why) {
+    if (items !== good.items) items = good.items
+    if (initiatives !== good.initiatives) initiatives = good.initiatives
+    loadError = why
     loaded = true
   }
 
@@ -175,8 +185,13 @@ Scope {
       + '[ "$size" -gt "$3" ] && exit 6\n'
       + 'printf "%s\\n" "$stamp"; exec head -c "$3" -- "$1"'
     stdout: StdioCollector { id: got }
+    property bool late: false
     onExited: function(code) {
+      var wasLate = late
+      late = false
       if (root.readAgain) return Qt.callLater(root.refresh)
+      // What you just did is still being written; the file is read again after it.
+      if (wasLate || root.moves.length) return
       if (code === 0) {
         var cut = got.text.indexOf("\n")
         return root.parse(got.text.slice(cut + 1), got.text.slice(0, cut))
@@ -184,16 +199,26 @@ Scope {
       if (code === 5) return
       root.lastStamp = ""
       if (code === 3) {
-        root.items = []
-        root.initiatives = []
-        root.loadError = ""
+        root.good = { items: [], initiatives: [] }
         root.lastText = ""
+        root.stale("")
       } else if (code === 6) {
-        root.loadError = "The list file is over " + root.mostBytes / 1048576 + " MB, too big to show, so this may be out of date. An agent can take finished cards off with strap rm."
+        root.stale("The list file is over " + root.mostBytes / 1048576 + " MB, too big to show, so this may be out of date. Shorten it or move it away.")
       } else {
-        root.loadError = "Can't read the list file, so this may be out of date."
+        root.stale("Can't read the list file, so this may be out of date.")
       }
-      root.loaded = true
+    }
+  }
+  // A read takes milliseconds. One that hangs, on a disk that stopped answering,
+  // is ended and said; the next look tries again.
+  Timer {
+    interval: 5000
+    running: reader.running
+    onTriggered: {
+      reader.late = true
+      root.lastStamp = ""
+      if (!root.moves.length) root.stale("The list file did not answer for 5 seconds, so this may be out of date.")
+      reader.signal(9)
     }
   }
 
@@ -271,11 +296,12 @@ Scope {
   }
   Process {
     id: mover
-    function start() { command = [root.pluginDir + "/bin/strap"].concat(root.moves[0]); running = true }
+    // The rest wait for this one, so it may not take forever.
+    function start() { command = ["timeout", "-k", "1", "15", root.pluginDir + "/bin/strap"].concat(root.moves[0]); running = true }
     stderr: StdioCollector { id: moveErr }
     onExited: function(code) {
       var was = root.moves[0]
-      if (code !== 0) root.actionError = (was[0] === "status" ? "Couldn't mark " + was[1] + " " + was[2] : "Couldn't move it") + ": " + moveErr.text.trim().replace(/^strap: /, "")
+      if (code !== 0) root.actionError = (was[0] === "status" ? "Couldn't mark " + was[1] + " " + was[2] : "Couldn't move it") + ": " + (code === 124 || code === 137 ? "it took longer than 15 seconds" : moveErr.text.trim().replace(/^strap: /, ""))
       root.moves = root.moves.slice(1)
       if (root.moves.length) return Qt.callLater(start)
       root.lastText = ""

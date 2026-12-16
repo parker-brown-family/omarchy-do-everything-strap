@@ -595,6 +595,25 @@ print(sum(1 for q in v if q >> 24), hash(tuple(v)))"""
                 self.swap(made())
                 self.until(lambda: self.state()["load"] == "")
 
+    def test_a_tick_that_could_not_be_written_is_said_and_does_not_stay_ticked(self):
+        good = self.store.read_text()
+        # s2 has no steps, so one Space ticks it.
+        self.press("2")
+        with self.store.open("a") as f:
+            f.truncate(3 << 30)
+        self.press("space")
+        self.until(lambda: "over 1 MB" in self.state()["trouble"])
+        self.until(lambda: self.state()["load"].startswith("The list file is over 1 MB") and self.state()["counts"] == "4 open, 2 yours, 0 later")
+        self.swap(good)
+        self.until(lambda: self.state()["load"] == "")
+
+    def test_a_disk_that_does_not_answer_is_said_and_tried_again(self):
+        slow = self.dir / "bin/stat"; slow.write_text("#!/bin/sh\nexec sleep 20\n"); slow.chmod(0o755)
+        self.until(lambda: "did not answer" in self.state()["load"], 14)
+        self.assertEqual(self.state()["cards"], 4)
+        slow.unlink()
+        self.until(lambda: self.state()["load"] == "", 14)
+
     def test_the_fullest_list_allowed_is_shown_whole(self):
         one = card("s1")
         pad = 1048576 // 500 - len(json.dumps(one)) - 12

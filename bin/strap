@@ -57,8 +57,10 @@ import fcntl
 import json
 import os
 import re
+import stat
 import sys
 import tempfile
+import time
 import urllib.parse
 from pathlib import Path
 
@@ -97,6 +99,21 @@ MOST_CARDS, MOST_INITIATIVES = 500, 60
 # The window reads no file bigger than this. Adding stops a little short of it, so
 # what is there can always be ticked and moved. Service.qml has the same limits.
 MOST_BYTES, KEPT_FOR_THEM = 1048576, 65536
+# Every command holds the list for a moment. One that can't have it by now never will.
+LOCK_SECONDS = 5
+
+
+def read_plain(path: Path) -> str:
+    """The text of an ordinary file of a size the strap takes. The opened file is the
+    one checked: never a pipe or a device, and never more than the limit, even when
+    it grows while it is read."""
+    with open(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC), "rb") as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            raise StrapError(f"{path} is not an ordinary file; nothing was written")
+        data = f.read(MOST_BYTES + 1) if os.fstat(f.fileno()).st_size <= MOST_BYTES else None
+    if data is None or len(data) > MOST_BYTES:
+        raise StrapError(f"{path} is over {MOST_BYTES // 1048576} MB, more than the strap reads; nothing was written. Shorten it or move it away")
+    return data.decode()
 
 
 def wrong_with(data) -> str | None:
@@ -158,10 +175,9 @@ class Store:
 
     def __enter__(self):
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        self.lockf = open(self.path.with_suffix(".lock"), "a")
-        fcntl.flock(self.lockf, fcntl.LOCK_EX if self.write else fcntl.LOCK_SH)
+        self.lock()
         try:
-            self.data = json.loads(self.path.read_text())
+            self.data = json.loads(read_plain(self.path))
         except FileNotFoundError:
             self.data = {"version": 1, "next": 1, "items": []}
         except (ValueError, RecursionError) as e:
@@ -170,6 +186,20 @@ class Store:
         if bad:
             raise StrapError(f"{self.path} is damaged: {bad}; fix or move it, nothing was written")
         return self
+
+    def lock(self):
+        path = self.path.with_suffix(".lock")
+        self.lockf = open(os.open(path, os.O_RDWR | os.O_CREAT | os.O_NONBLOCK | os.O_CLOEXEC, 0o600), "rb", buffering=0)
+        if not stat.S_ISREG(os.fstat(self.lockf.fileno()).st_mode):
+            raise StrapError(f"{path} is not an ordinary file; nothing was written. Move it away")
+        end = time.monotonic() + LOCK_SECONDS
+        while True:
+            try:
+                return fcntl.flock(self.lockf, (fcntl.LOCK_EX if self.write else fcntl.LOCK_SH) | fcntl.LOCK_NB)
+            except BlockingIOError:
+                if time.monotonic() > end:
+                    raise StrapError(f"another strap command has held the list for {LOCK_SECONDS} seconds; nothing was written. Try again") from None
+                time.sleep(0.02)
 
     def save(self, adding: bool = False):
         arrange(self.data["items"])
@@ -459,7 +489,7 @@ def set_handoff(it: dict, a) -> list[str]:
         if Path(tempfile.gettempdir()).resolve() in p.parents:
             raise StrapError(f"--handoff {p}: a temporary folder is emptied; pass --handoff - < {p} and the strap keeps it")
         try:
-            text = p.read_text()
+            text = read_plain(p)
         except UnicodeDecodeError:
             raise StrapError(f"--handoff {p}: it is not text") from None
     if len(text.strip()) < LEAST_HANDOFF:
@@ -834,7 +864,9 @@ def main(argv=None) -> int:
             # Read before the list is locked, so a slow writer holds nobody up.
             if sys.stdin.isatty():
                 raise StrapError(f"--handoff - reads the text from standard input, and nothing is piped in. {HANDOFF_HELP}")
-            a.handoff_text = sys.stdin.read()
+            a.handoff_text = sys.stdin.read(MOST_BYTES + 1)
+            if len(a.handoff_text) > MOST_BYTES:
+                raise StrapError(f"the handoff is over {MOST_BYTES // 1048576} MB; keep it to what an agent needs to start, and name the long files in it")
         with Store(store_path(), write=writes) as st:
             if a.cmd == "add":
                 cmd_add(a, st)

@@ -1,5 +1,5 @@
 """bin/strap: the rules the store must always keep, tested through the command."""
-import datetime, json, os, subprocess, sys, tempfile, unittest
+import datetime, fcntl, json, os, subprocess, sys, tempfile, time, unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -321,6 +321,51 @@ class StrapTest(unittest.TestCase):
         self.run_strap("move", "s4", "1")
         self.assertEqual(self.store()["items"][0]["id"], "s4")
         self.run_strap("rm", "s3")
+
+    def test_a_list_too_big_or_not_a_plain_file_is_refused_before_it_is_parsed(self):
+        self.add("First")
+        f = Path(self.env["STRAP_FILE"]); good = f.read_text()
+        with f.open("a") as big:
+            big.truncate(3 << 30)   # three gigabytes that take no room on disk
+        # With half a gigabyte to live in, reading it whole would end in a MemoryError.
+        def refused(*args, says):
+            r = subprocess.run(["bash", "-c", 'ulimit -v 524288; exec "$@"', "_", STRAP, *args], env=self.env, capture_output=True, text=True, timeout=10)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertIn(says, r.stderr)
+        for args in (("status", "s1", "done", "--by", "person"), ("ls",), ("news",), ("rm", "s1")):
+            refused(*args, says="over 1 MB")
+        self.assertEqual(f.stat().st_size, 3 << 30)
+        f.write_text(good + " " * (1048577 - len(good)))
+        refused("ls", says="over 1 MB")
+        f.write_text(good + " " * (1048576 - len(good)))
+        self.run_strap("ls")
+        f.unlink(); os.mkfifo(f)
+        refused("ls", says="not an ordinary file")
+        f.unlink(); f.symlink_to("/dev/zero")
+        refused("status", "s1", "done", says="not an ordinary file")
+        f.unlink(); f.write_text(good)
+        lock = f.with_suffix(".lock"); lock.unlink(); os.mkfifo(lock)
+        refused("ls", says="not an ordinary file")
+
+    def test_a_handoff_too_big_to_read_is_refused(self):
+        big = Path(self.dir.name) / "big.md"; big.write_text("word " * 220000)
+        self.assertIn("over 1 MB", self.run_strap("add", "T", "--why", "w", "--done-when", "d", "--asked", "x", handoff=big.read_text(), ok=False).stderr)
+        self.add("First")
+        # The tests live in a temporary folder, which a handoff may not be in.
+        env = dict(self.env, TMPDIR=f"{self.dir.name}/elsewhere"); (Path(self.dir.name) / "elsewhere").mkdir()
+        r = subprocess.run([STRAP, "edit", "s1", "--handoff", str(big)], env=env, capture_output=True, text=True)
+        self.assertIn("over 1 MB", r.stderr)
+
+    def test_a_list_somebody_else_holds_is_given_up_on_and_said(self):
+        self.add("First")
+        held = open(Path(self.env["STRAP_FILE"]).with_suffix(".lock")); fcntl.flock(held, fcntl.LOCK_EX)
+        start = time.time()
+        r = self.run_strap("status", "s1", "done", ok=False)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("held the list for 5 seconds", r.stderr)
+        self.assertTrue(4.5 < time.time() - start < 9)
+        held.close()
+        self.run_strap("status", "s1", "done")
 
     def test_a_list_damaged_in_its_structure_is_never_written_over(self):
         self.add("A"); self.add("B"); self.add("step", "--parent", "s1")

@@ -36,7 +36,8 @@ done
 desk=${STRAP_DESK:-${XDG_STATE_HOME:-$HOME/.local/state}/strap/desk}
 ws=${STRAP_WORKSPACE:-1}
 agent=${STRAP_AGENT:-}
-[[ -z $agent ]] && read -r agent 2>/dev/null <"${XDG_CONFIG_HOME:-$HOME/.config}/strap/agent"
+mine=${XDG_CONFIG_HOME:-$HOME/.config}/strap/agent
+[[ -z $agent && -f $mine ]] && read -r -n 64 agent <"$mine"
 [[ -z $agent ]] && agent=$(omarchy-default-agent 2>/dev/null)
 command -v omarchy-agent >/dev/null || { echo "strap-ask: this Omarchy can't start an agent yet. Update it with: omarchy update" >&2; exit 2; }
 [[ $agent =~ ^[a-z0-9-]*$ ]] || { echo "strap-ask: '$agent' is not an agent Omarchy knows; see: omarchy default agent" >&2; exit 2; }
