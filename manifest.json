@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "brownfamilysports.strap",
   "name": "Do Everything Strap",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "author": "Parker Brown",
   "license": "MIT",
   "description": "An agent-first todo strap: agents put items on it with the files you need, a sub-belt holds the steps, and it opens as a free-floating window from a clipboard in the bar.",

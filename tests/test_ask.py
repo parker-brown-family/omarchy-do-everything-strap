@@ -68,6 +68,16 @@ class AskTest(unittest.TestCase):
         self.assertTrue(self.desk.is_dir())
         self.assertIn(f"--dir={self.desk}", self.log.read_text())
 
+    def test_a_card_as_full_as_it_may_be_still_opens_in_its_folder_under_its_name(self):
+        item = self.run_("strap", "add", "Big card", "--by", "t", "--why", "w", "--done-when", "d", "--asked", "a", "--project", str(self.home), "--handoff", "-", stdin=HANDOFF)
+        store = self.home / "strap.json"; d = json.loads(store.read_text()); card = d["items"][0]
+        # 60 steps of 4,000 characters: more than one argument of a program may hold.
+        card["steps"] = [dict(card, id=f"{item}.{n}", title=f"Step {n}", why="w" * 4000, steps=[]) for n in range(1, 61)]; card["next"] = 61
+        store.write_text(json.dumps(d))
+        self.terminal_delight()
+        self.run_("strap-ask", "--pickup", f"{item}.60")
+        self.assertEqual((self.asked("--cwd"), self.asked("--tab"), self.asked("--pane")), (str(self.home), "Big card", "Step 60"))
+
     def test_each_agent_gets_its_own_note_and_day_old_ones_go(self):
         self.run_("strap-ask", "--initiative", "Garden")
         old = self.notes()[0]; os.utime(old, (0, 0))

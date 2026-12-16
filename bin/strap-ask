@@ -82,10 +82,10 @@ else
     shown+=$'\n\n'$("$here/strap" show "$item") || exit 2
     step=$("$here/strap" show "$item" --json) || exit 2
   fi
-  # A step's own value, else its card's.
-  field() { python3 -I -c 'import json,sys; card, step = map(json.loads, sys.argv[2:]); print(" ".join((step.get(sys.argv[1]) or card.get(sys.argv[1]) or "").splitlines()))' "$1" "$json" "$step"; }
+  # A step's own value, else its card's. On standard input: a full card is too long to be an argument.
+  field() { printf '[%s,%s]' "$json" "$step" | python3 -I -c 'import json,sys; card, step = json.load(sys.stdin); print(" ".join((step.get(sys.argv[1]) or card.get(sys.argv[1]) or "").splitlines()))' "$1"; }
   # The names it opens under: the tab is the card, the pane is what was dropped on.
-  tab=$(python3 -I -c 'import json,sys; print(" ".join(json.loads(sys.argv[1])["title"].split()))' "$json")
+  tab=$(python3 -I -c 'import json,sys; print(" ".join(json.load(sys.stdin)["title"].split()))' <<<"$json")
   pane=$(field title)
   cwd=$(field project)
   where=""
